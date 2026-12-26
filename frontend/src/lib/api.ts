@@ -362,6 +362,10 @@ export async function fetchTraces(limit: number = 50): Promise<unknown> {
 
 export interface TranscriptionResult {
   text: string;
+  retry?: boolean;
+  notice?: string;
+  engine?: string;
+  ignored?: string;
   language: string | null;
   confidence: number | null;
   duration_seconds: number;
@@ -373,8 +377,12 @@ export interface SpeechHealth {
   reason?: string;
 }
 
-export async function transcribeAudio(audioBlob: Blob, filename = 'recording.webm'): Promise<TranscriptionResult> {
-  if (isTauri()) {
+export async function transcribeAudio(
+  audioBlob: Blob,
+  filename = 'recording.webm',
+  voice?: { profile: 'whisper' | 'sarvam'; language: string; vocabulary: string },
+): Promise<TranscriptionResult> {
+  if (isTauri() && !voice) {
     try {
       const buffer = await audioBlob.arrayBuffer();
       return await tauriInvoke<TranscriptionResult>('transcribe_audio', {
@@ -388,7 +396,12 @@ export async function transcribeAudio(audioBlob: Blob, filename = 'recording.web
   }
   const formData = new FormData();
   formData.append('file', audioBlob, filename);
-  const res = await apiFetch(`/v1/speech/transcribe`, {
+  if (voice) {
+    formData.append('language', voice.language);
+    formData.append('vocabulary', voice.vocabulary);
+  }
+  const path = '/v1/speech/transcribe' + (voice ? '?profile=' + voice.profile : '');
+  const res = await apiFetch(path, {
     method: 'POST',
     body: formData,
   });

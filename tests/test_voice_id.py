@@ -335,7 +335,7 @@ def test_desktop_drops_a_heard_command_that_is_not_the_owners(monkeypatch):
     )
     stream = SimpleNamespace(read=lambda n: (np.zeros((n, 1), np.int16), False))
     stt = SimpleNamespace(
-        transcribe=lambda *_a, **_k: ([SimpleNamespace(text="send it")], None)
+        recognize=lambda *_a, **_k: SimpleNamespace(text="send it", retry=False)
     )
     ears = ultron_desktop.Ears(app)
 

@@ -122,13 +122,15 @@ def look(
             logger.warning("Vision %s failed: %s", model, type(exc).__name__)
     if not local:
         return ""
-    from ultron.server.assistant_tools import LOCAL_URL, VISION_KEEP, VISION_MODEL
+    from ultron.first_run import ollama_trust_env
+    from ultron.server.assistant_tools import LOCAL_URL, VISION_KEEP, local_vision_model
 
     r = httpx.post(
         f"{LOCAL_URL}/api/chat",
+        trust_env=ollama_trust_env(LOCAL_URL),
         timeout=180,
         json={
-            "model": VISION_MODEL,
+            "model": local_vision_model(),
             "stream": False,
             "think": False,
             "keep_alive": VISION_KEEP,

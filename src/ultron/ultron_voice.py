@@ -1,17 +1,19 @@
-"""Ultron's voice: a deep Edge neural voice plus a metallic, layered effect.
+"""Ultron's voice: a deep Edge neural voice with optional effects.
 
 Used by the desktop app, the HUD (/v1/ultron/speak) and Telegram voice notes.
 ponytail: plain numpy/scipy filters (comb + doubling + ring mod), no DSP library.
-Tune with ULTRON_VOICE / ULTRON_PITCH / ULTRON_FX (0 = clean, 1 = default, 2 = heavy).
+Tune with ULTRON_VOICE / ULTRON_PITCH / ULTRON_FX (0 = clean default, 1 = layered, 2 = heavy).
 """
 
 from __future__ import annotations
 
 import asyncio
 import io
+import json
 import os
 import re
 import threading
+from pathlib import Path
 
 import numpy as np
 
@@ -27,6 +29,29 @@ HINDI_VOICE = os.environ.get("ULTRON_HINDI_VOICE", languages.get("hi")["tts_voic
 # ponytail: a word list, not a language model; grow it from what Ultron actually says.
 _HINGLISH = set(languages.get("hi")["latin_words"])
 
+# Voice-only data lives outside the action packs so it cannot change confirmations.
+_TAMIL = json.loads(
+    (Path(__file__).parent / "languages" / "voices" / "ta.json").read_text(encoding="utf-8")
+)
+TAMIL_VOICE = os.environ.get("ULTRON_TAMIL_VOICE", _TAMIL["tts_voice"])
+_TAMIL_SCRIPT = re.compile(_TAMIL["script"])
+_TANGLISH = _TAMIL["pronunciation"]
+_LATIN_WORD = re.compile(r"\b[A-Za-z]+\b")
+
+
+def is_tamil(text: str) -> bool:
+    """Detect Tamil script or Tanglish without switching on e.g. English 'naan'."""
+    if _TAMIL_SCRIPT.search(text):
+        return True
+    words = set(_LATIN_WORD.findall(text.lower()))
+    hits = words.intersection(_TANGLISH)
+    return len(hits) >= 2 or not hits.isdisjoint(_TAMIL["distinctive_words"])
+
+
+def tamil_pronunciation(text: str) -> str:
+    """Pronounce known romanized words without changing names or English text."""
+    return _LATIN_WORD.sub(lambda m: _TANGLISH.get(m[0].lower(), m[0]), text)
+
 
 def is_hindi(text: str) -> bool:
     """Devanagari, or mostly Hindi words written in Latin letters."""
@@ -39,13 +64,13 @@ def is_hindi(text: str) -> bool:
 
 def fx(audio: np.ndarray, sr: int, amount: float | None = None) -> np.ndarray:
     """Metallic resonance + a second, slightly late voice + a faint digital buzz."""
-    from scipy.signal import butter, lfilter
-
-    k = float(os.environ.get("ULTRON_FX", "1")) if amount is None else amount
+    k = float(os.environ.get("ULTRON_FX", "0")) if amount is None else amount
     x = audio.mean(axis=1) if audio.ndim > 1 else audio
     x = x.astype(np.float32)
     if k <= 0:
         return x
+    from scipy.signal import butter, lfilter
+
     d = int(sr * 0.0085)  # ~118 Hz comb = hollow metal-mask ring
     a = np.zeros(d + 1)
     a[0], a[d] = 1.0, -0.5
@@ -71,22 +96,50 @@ def warm() -> None:
 
     def load() -> None:
         import edge_tts  # noqa: F401
-        import scipy.signal  # noqa: F401
         import soundfile  # noqa: F401
+        if os.getenv("ULTRON_FX", "0") != "0":
+            import scipy.signal  # noqa: F401
 
     threading.Thread(target=load, name="ultron-voice-warm", daemon=True).start()
 
 
-def synth(text: str, voice: str | None = None) -> tuple[np.ndarray, int]:
+def offline(text: str, *, tamil: bool = False) -> tuple[np.ndarray, int]:
+    """Use the installed eSpeak NG data without a network request."""
+    import subprocess
+    import sys
+
+    import soundfile as sf
+
+    lang = "ta" if tamil or is_tamil(text) else "hi" if is_hindi(text) else "en"
+    if lang == "ta":
+        text = tamil_pronunciation(text)
+    result = subprocess.run(
+        [sys.executable, "-m", "ultron.offline_voice", lang],
+        input=text.encode("utf-8"),
+        capture_output=True,
+        check=True,
+        timeout=15,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    return sf.read(io.BytesIO(result.stdout), dtype="float32")
+
+
+def synth(text: str, voice: str | None = None, *, tamil: bool = False) -> tuple[np.ndarray, int]:
     """Text -> (mono float32 audio with the Ultron effect, sample rate). Needs internet (Edge TTS)."""
     import edge_tts
     import soundfile as sf
+
+    if tamil or is_tamil(text):
+        voice = TAMIL_VOICE
+        text = tamil_pronunciation(text)
+    elif is_hindi(text):
+        voice = HINDI_VOICE
 
     async def grab() -> bytes:
         buf = b""
         async for chunk in edge_tts.Communicate(
             text,
-            HINDI_VOICE if is_hindi(text) else voice or VOICE,
+            voice or VOICE,
             rate=RATE,
             pitch=PITCH,
         ).stream():

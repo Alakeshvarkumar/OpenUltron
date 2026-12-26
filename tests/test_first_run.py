@@ -120,7 +120,8 @@ def test_rerun_keeps_current_values_on_enter(home):
 
 
 def test_extras():
-    values, _ = run("1", "", "", *OLLAMA_OK, "y", "Asha", "Pune", "", "", "", "", "")
+    values, _ = run("1", "", "", *OLLAMA_OK, "y", "Asha", "Pune", "", "", "", "test-search", "", "")
+    assert values["TAVILY_API_KEY"] == "test-search"
     assert values["ULTRON_CREATOR"] == "Asha"
     assert values["ULTRON_HOME_CITY"] == "Pune"
 
