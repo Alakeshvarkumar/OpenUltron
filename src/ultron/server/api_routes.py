@@ -1001,7 +1001,14 @@ speech_router = APIRouter(prefix="/v1/speech", tags=["speech"])
 async def transcribe_speech(request: Request):
     """Transcribe uploaded audio to text."""
     backend = getattr(request.app.state, "speech_backend", None)
-    if backend is None:
+    profile = request.query_params.get("profile")
+    if profile is not None:
+        from ultron.server.ultron_brain import _check
+
+        _check(request)
+        if profile not in ("whisper", "sarvam"):
+            raise HTTPException(status_code=400, detail="Unknown recognition mode")
+    elif backend is None:
         raise HTTPException(status_code=501, detail="Speech backend not configured")
 
     content_length = request.headers.get("content-length")
@@ -1018,45 +1025,74 @@ async def transcribe_speech(request: Request):
                 detail=f"Audio upload exceeds {_MAX_SPEECH_UPLOAD_BYTES} bytes",
             )
 
-    form = await request.form()
-    audio_file = form.get("file")
-    if audio_file is None:
-        raise HTTPException(status_code=400, detail="Missing 'file' field")
+    async with request.form() as form:
+        audio_file = form.get("file")
+        if audio_file is None:
+            raise HTTPException(status_code=400, detail="Missing 'file' field")
 
-    # Starlette records the actual uploaded file size while parsing multipart.
-    # Check it before reading, then retain a bounded read for implementations
-    # that do not expose UploadFile.size or report an unknown size.
-    file_size = getattr(audio_file, "size", None)
-    if file_size is not None and file_size > _MAX_SPEECH_UPLOAD_BYTES:
-        raise HTTPException(
-            status_code=413,
-            detail=f"Audio upload exceeds {_MAX_SPEECH_UPLOAD_BYTES} bytes",
-        )
-
-    chunks = []
-    total_bytes = 0
-    while True:
-        chunk = await audio_file.read(_SPEECH_UPLOAD_READ_CHUNK_BYTES)
-        if not chunk:
-            break
-        total_bytes += len(chunk)
-        if total_bytes > _MAX_SPEECH_UPLOAD_BYTES:
+        # Starlette records the actual uploaded file size while parsing multipart.
+        # Check it before reading, then retain a bounded read for implementations
+        # that do not expose UploadFile.size or report an unknown size.
+        file_size = getattr(audio_file, "size", None)
+        if file_size is not None and file_size > _MAX_SPEECH_UPLOAD_BYTES:
             raise HTTPException(
                 status_code=413,
                 detail=f"Audio upload exceeds {_MAX_SPEECH_UPLOAD_BYTES} bytes",
             )
-        chunks.append(chunk)
-    audio_bytes = b"".join(chunks)
-    language = form.get("language")
+
+        chunks = []
+        total_bytes = 0
+        while True:
+            chunk = await audio_file.read(_SPEECH_UPLOAD_READ_CHUNK_BYTES)
+            if not chunk:
+                break
+            total_bytes += len(chunk)
+            if total_bytes > _MAX_SPEECH_UPLOAD_BYTES:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"Audio upload exceeds {_MAX_SPEECH_UPLOAD_BYTES} bytes",
+                )
+            chunks.append(chunk)
+        audio_bytes = b"".join(chunks)
+        language = form.get("language")
 
     from ultron import voice_id
 
-    if voice_id.active():  # learned the owner's voice: ignore anyone else
+    if voice_id.active() or profile:
         from faster_whisper.audio import decode_audio
 
-        clip = await asyncio.to_thread(decode_audio, io.BytesIO(audio_bytes))
-        if not await asyncio.to_thread(voice_id.is_owner, clip):
+        try:
+            clip = await asyncio.to_thread(decode_audio, io.BytesIO(audio_bytes))
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid speech audio") from exc
+        if voice_id.active() and not await asyncio.to_thread(voice_id.is_owner, clip):
             return {"text": "", "ignored": "not the owner's voice"}
+
+    if profile:
+        from dataclasses import asdict
+
+        from ultron import conversation_stt
+
+        if language not in ("auto", "ta", "en", "hi", "pt"):
+            raise HTTPException(status_code=400, detail="Unsupported voice language")
+        try:
+            heard = await asyncio.to_thread(
+                conversation_stt.recognize,
+                clip,
+                language,
+                online=profile == "sarvam",
+                extra=str(form.get("vocabulary", ""))[:500],
+            )
+            return {
+                **asdict(heard),
+                "confidence": None,
+                "duration_seconds": len(clip) / conversation_stt.SR,
+            }
+        except Exception as exc:
+            logger.warning("Voice recognition failed: %s", type(exc).__name__)
+            raise HTTPException(
+                status_code=503, detail="Recognition failed. Check the local Whisper model."
+            ) from exc
 
     # Detect format from filename
     filename = getattr(audio_file, "filename", "audio.wav")

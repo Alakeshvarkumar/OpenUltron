@@ -33,10 +33,12 @@ const TITLES: Record<SettingsPage, string> = {
   notes: 'What’s new',
 };
 const LANGS: Record<Settings['lang'], string> = {
+  auto: 'Auto (multilingual)',
   'en-IN': 'English (India)',
   'en-GB': 'English (UK)',
   'en-US': 'English (US)',
   'hi-IN': 'Hindi',
+  'ta-IN': 'Tamil / Tanglish',
   'pt-BR': 'Português (Brasil)',
 };
 type LookId = Settings['orb'] | 'humanoid';

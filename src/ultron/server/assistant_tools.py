@@ -40,7 +40,7 @@ import tomllib
 from ultron import languages
 from ultron.core.paths import get_config_dir
 from ultron.core.utils import open_path
-from ultron.first_run import ollama_host
+from ultron.first_run import DEFAULT_LOCAL_MODEL, ollama_host, ollama_trust_env, vision_model
 from ultron.server.ultron_safety import _lock, db, looks_secret
 
 logger = logging.getLogger(__name__)
@@ -48,7 +48,7 @@ logger = logging.getLogger(__name__)
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
 LOCAL_URL = ollama_host()
-VISION_MODEL = os.environ.get("ULTRON_VISION_MODEL", "qwen3.5:2b")
+VISION_MODEL = os.environ.get("ULTRON_VISION_MODEL", "").strip()
 # Loading the model takes ~17-50 s; kept loaded it answers in ~5 s. It holds
 # ~2.7 GB of the GPU's 4 GB while loaded. ponytail: "-1" (always loaded) by
 # default; set ULTRON_VISION_KEEP=30m to free the GPU for games after 30 idle minutes.
@@ -127,7 +127,8 @@ TOOLS = [
             "city": {
                 "type": "string",
                 "description": "User's home city if known from memory",
-            }
+            },
+            "topic": {"type": "string", "description": "Optional public news topic requested for this briefing."},
         },
     ),
     _fn(
@@ -228,9 +229,9 @@ def is_own_echo(heard: str) -> bool:
     repeats them in order, so a heard word counts only inside a run of 3+ words Ultron
     also said in a row (first 4 letters is enough: recognizers mishear a little).
     Echo = 4+ words, 70% in such runs. The user reusing a few of its words is not."""
-    h = re.findall(r"[a-z0-9']+", heard.lower())
+    h = re.findall(r"[a-z0-9'\u0b80-\u0bff]+", heard.lower())
     p = re.findall(
-        r"[a-z0-9']+", " ".join(t for at, t in _SAID if time.time() - at < 20).lower()
+        r"[a-z0-9'\u0b80-\u0bff]+", " ".join(t for at, t in _SAID if time.time() - at < 20).lower()
     )
     if len(h) < 4:
         return False
@@ -359,13 +360,26 @@ def _scheduler() -> None:
         time.sleep(15)
 
 
+def local_vision_model() -> str:
+    """Reuse a verified reader across frames. Retry discovery if Ollama was down."""
+    global VISION_MODEL
+    if VISION_MODEL:
+        return VISION_MODEL
+    model = vision_model(os.environ, LOCAL_URL)
+    if model != DEFAULT_LOCAL_MODEL:
+        VISION_MODEL = model
+    return model
+
+
 def _warm_vision() -> None:
     """Load the local model now so the first screen read (and cloud fallback) is fast."""
+    model = local_vision_model()
     try:
         httpx.post(
             f"{LOCAL_URL}/api/generate",
+            trust_env=ollama_trust_env(LOCAL_URL),
             json={
-                "model": VISION_MODEL,
+                "model": model,
                 "keep_alive": VISION_KEEP,
                 "options": {
                     "num_ctx": 8192,
@@ -375,7 +389,7 @@ def _warm_vision() -> None:
             timeout=180,
         )
     except Exception as exc:
-        logger.warning("Couldn't preload %s: %s", VISION_MODEL, exc)
+        logger.warning("Couldn't preload %s: %s", model, exc)
 
 
 def start() -> None:
@@ -451,9 +465,10 @@ def read_screen(question: str) -> str:
     img.convert("RGB").save(buf, "JPEG", quality=70)
     r = httpx.post(
         f"{LOCAL_URL}/api/chat",
+        trust_env=ollama_trust_env(LOCAL_URL),
         timeout=180,
         json={
-            "model": VISION_MODEL,
+            "model": local_vision_model(),
             "stream": False,
             "think": False,
             "keep_alive": VISION_KEEP,
@@ -613,10 +628,11 @@ def _clipboard() -> str:
 # -- dispatcher ------------------------------------------------------------------------
 
 
-def run(name: str, args: dict[str, Any], said: str) -> Any:
+def run(name: str, args: dict[str, Any], said: str, *, confirmed: bool = False) -> Any:
+    # Only the server's pending-action handler supplies confirmed, never model arguments.
     if name == "remember":
         fact = re.sub(r"\s+", " ", str(args.get("fact", ""))).strip()[:300]
-        if not _asked(
+        if not confirmed and not _asked(
             said,
             rf"\b({languages.phrases('remember')})\b",
         ):
@@ -637,11 +653,11 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
 
     if name == "forget":
         words = str(args.get("fact", "")).strip()
-        if not words or not _asked(said, rf"\b({languages.phrases('forget')})\b"):
+        if not words or not (confirmed or _asked(said, rf"\b({languages.phrases('forget')})\b")):
             return "Only forget things when the user asks."
         with _lock, db() as con:
             n = con.execute(
-                "DELETE FROM memory WHERE fact LIKE ?", (f"%{words}%",)
+                "DELETE FROM memory WHERE instr(lower(fact), lower(?)) > 0", (words,)
             ).rowcount
         return f"Forgot {n} thing(s)." if n else "I had nothing like that saved."
 
@@ -650,7 +666,7 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
 
     if name == "set_reminder":
         text = str(args.get("text", "")).strip()[:200]
-        if not _asked(said, rf"\b({languages.phrases('remind')})\b"):
+        if not confirmed and not _asked(said, rf"\b({languages.phrases('remind')})\b"):
             return "Only set reminders the user asked for."
         when = _parse_when(args.get("at"), args.get("in_minutes"))
         if not text or when is None:
@@ -678,6 +694,8 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
 
     if name == "cancel_reminder":
         key = str(args.get("id_or_text", "")).strip()
+        if not key:
+            return "Which reminder should I cancel?"
         with _lock, db() as con:
             if key.isdigit():
                 n = con.execute(
@@ -685,8 +703,8 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                 ).rowcount
             else:
                 n = con.execute(
-                    "UPDATE reminders SET done=1 WHERE done=0 AND text LIKE ?",
-                    (f"%{key}%",),
+                    "UPDATE reminders SET done=1 WHERE done=0 AND instr(lower(text), lower(?)) > 0",
+                    (key,),
                 ).rowcount
         return f"Cancelled {n} reminder(s)." if n else "No matching reminder."
 
@@ -711,35 +729,35 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         return f"I've opened '{title}' for {_nice(start)} in Google Calendar. Ask the user to click Save there."
 
     if name == "morning_brief":
+        from ultron import owner_lock
         from ultron.server import ultron_brain
 
         brief: dict[str, Any] = {"date": f"{datetime.now():%A %d %B}"}
         city = str(args.get("city") or os.environ.get("ULTRON_HOME_CITY", "")).strip()
+        off = ultron_brain._tools_off()
+        topic = str(args.get("topic") or "top headlines")
         parts = {
-            "weather": (lambda: ultron_brain.get_weather(city)) if city else None,
-            "email": lambda: ultron_brain.check_email(3),
-            "calendar": lambda: calendar_events("today"),
-            "news": lambda: [
-                {"title": n.get("title"), "source": n.get("source")}
-                for n in __import__("ddgs")
-                .DDGS()
-                .news("India top news today", max_results=4)
-            ],
+            "weather": ("get_weather", (lambda: ultron_brain.get_weather(city)) if city else None),
+            "email": ("check_email", lambda: ultron_brain.check_email(3)),
+            "calendar": ("calendar_events", lambda: calendar_events("today")),
+            "news": ("web_search", lambda: ultron_brain.web_search(
+                f"{topic} {datetime.now():%Y-%m-%d}", "news")[:4]),
+            "reminders_today": ("list_reminders", lambda: [
+                r for r in run("list_reminders", {}, "")["reminders"] if r["when"].endswith("today")
+            ]),
         }
-        for key, fn in parts.items():
+        for key, (tool, fn) in parts.items():
+            if tool in off or not owner_lock.allowed(tool):
+                brief[key] = "disabled"
+                continue
             try:
                 brief[key] = (
                     fn()
                     if fn
                     else "unknown city: ask the user to say 'remember I live in <city>'"
                 )
-            except Exception as exc:
-                brief[key] = f"unavailable ({exc})"
-        brief["reminders_today"] = [
-            r
-            for r in run("list_reminders", {}, "")["reminders"]
-            if r["when"].endswith("today")
-        ]
+            except Exception:
+                brief[key] = "unavailable"
         return _untrusted("weather, inbox, calendar and news", brief)
 
     if name == "read_screen":

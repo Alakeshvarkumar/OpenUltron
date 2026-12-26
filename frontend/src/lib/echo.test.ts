@@ -7,6 +7,12 @@ const SAID = [
 ];
 
 describe('isPastEcho', () => {
+  it('keeps Tamil vowel marks and mixed words together', () => {
+    expect(isPastEcho('இன்று வானம் நீல நிறத்தில் இருக்கிறது', ['இன்று வானம் நீல நிறத்தில் இருக்கிறது.'])).toBe(true);
+    expect(tooShortToJudge('எப்படி இருக்கீங்க?')).toBe(true);
+    expect(tooShortToJudge('Chrome ஓபன் பண்ணுங்க')).toBe(false);
+    expect(isBargeIn('நாளைக்கு என்ன வேலை இருக்கு', 'The browser is open.')).toBe(true);
+  });
   it("ignores Ultron's own words coming back through the mic", () => {
     expect(isPastEcho('self test passed all 20 checks good', SAID)).toBe(true);
     expect(isPastEcho('say show the report to see every check', SAID)).toBe(true);

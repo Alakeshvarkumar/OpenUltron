@@ -76,15 +76,19 @@ _HALLUCINATION = re.compile(
     r"^\W*(thank you|thanks for watching|you|bye|\.+|okay)\W*$", re.I
 )
 _STOP = re.compile(
-    r"^\W*(stop|wait|enough|quiet|shut up|cancel|ruko|bas|chup)\b\W*$", re.I
+    r"^\W*(stop|wait|enough|quiet|shut up|ruko|bas|chup|"
+    r"போதும்|நிறுத்து|நிறுத்துங்க|niruthu|niruthunga|podhum)[\s.!?,]*$", re.I
 )
 # ponytail: speech-to-text spellings of "Ultron"; add more here if it misses you.
 _ULTRON = r"(ultron|ultrons|iron ?tron|iron throne|ultran|ultrin|altron|alltron|all tron|ul tron|ultra on|ultraon|old ron|ultrón)"
-_WAKE_PREFIX = re.compile(r"^\W*(hey|hi|he|okay|ok)?\W*" + _ULTRON + r"\b\W*", re.I)
+_WAKE_PREFIX = re.compile(
+    r"^\W*(hey|hi|he|okay|ok)?\W*(?:" + _ULTRON
+    + r"\b|(?:அல்ட்ரான்|அல்ட்ரோன்)(?=[\s,.!?]|$))[\s,.!?]*",
+    re.I,
+)
 _WAKE_ANY = re.compile(
     r"\b" + _ULTRON + r"\b", re.I
 )  # detection: "Ultron" anywhere in the burst
-_STT_HINTS = "Ultron, bug bounty, recon, scope, findings, Telegram, Gmail, calendar, reminder, YouTube, Chrome."
 _VIRTUAL = re.compile(
     r"virtual|oculus|vad|stereo mix|sound mapper|hands-free|cable|voicemeeter", re.I
 )
@@ -185,7 +189,8 @@ def _uses_local_omniroute() -> bool:
 
 
 def _stt_language() -> str:
-    return os.environ.get("ULTRON_STT_LANGUAGE", "").strip().lower() or "en"
+    lang = os.getenv("ULTRON_STT_LANGUAGE", "").strip().lower()
+    return "ta" if lang in {"ta-in", "tamil", "tanglish"} else lang or "auto"
 
 
 def _omniroute_cmd() -> str | None:
@@ -334,13 +339,18 @@ def ensure_services() -> list[str]:
         if server is None:
             problems.append("The Ultron server didn't start")
             return problems
-    if not _is_hud(HUD_PORT):
+
+    def start_hud() -> None:
         log.info("Starting Ultron HUD")
         hud_cmd = [*_ultron_cmd(), "gui", "--no-browser", "--no-server"]
         hud_cmd += ["--api-port", str(port)]
         hud_cmd += ["--frontend-port", str(HUD_PORT)]
         if _spawn("the Ultron HUD", hud_cmd, out, ROOT) is None:
             problems.append("The Ultron window (HUD) didn't start")
+
+    reused_hud = _is_hud(HUD_PORT)
+    if not reused_hud:
+        start_hud()
     for _ in range(180):
         if server is not None and server.poll() is not None:
             log.error(
@@ -351,6 +361,10 @@ def ensure_services() -> list[str]:
             problems.append("The Ultron server stopped while starting")
             return problems
         if (not want_omni or _port_open(20128)) and _port_open(port):
+            # A previous GUI can exit during a slow restart after its API
+            # health checks time out. Recheck before reusing that instance.
+            if reused_hud and not _port_open(HUD_PORT):
+                start_hud()
             return problems
         time.sleep(1)
     log.warning("Services did not come up in time")
@@ -473,7 +487,7 @@ AUDIO_LOCK = threading.Lock()
 
 
 def _words(text: str) -> list[str]:
-    return [w for w in re.findall(r"[a-z0-9']+", text.lower()) if len(w) > 2]
+    return [w for w in re.findall(r"[a-z0-9'\u0b80-\u0bff]+", text.lower()) if len(w) > 2]
 
 
 def is_echo(heard: str, said: list[str]) -> bool:
@@ -494,7 +508,7 @@ class Mouth:
 
     def __init__(self, settings: dict):
         self.s = settings
-        self.q: queue.Queue[tuple[int, str]] = queue.Queue()
+        self.q: queue.Queue[tuple[int, str, bool]] = queue.Queue()
         # Sentences are synthesized one ahead of playback, so there's no gap between them.
         self.ready: queue.Queue[tuple[int, str, object]] = queue.Queue()
         self.gen = 0
@@ -508,10 +522,10 @@ class Mouth:
         threading.Thread(target=self._synth, daemon=True, name="ultron-voice").start()
         threading.Thread(target=self._loop, daemon=True, name="ultron-mouth").start()
 
-    def say(self, text: str) -> None:
+    def say(self, text: str, *, tamil: bool = False, gen: int | None = None) -> None:
         # A letter or digit in any script: Russian or Hindi replies were dropped (#160).
         if re.search(r"[^\W_]", text):
-            self.q.put((self.gen, text))
+            self.q.put((self.gen if gen is None else gen, text, tamil))
 
     def stop(self) -> None:
         import sounddevice as sd
@@ -531,11 +545,6 @@ class Mouth:
     @property
     def speaking(self) -> bool:
         return self.busy or not self.q.empty() or not self.ready.empty()
-
-    def _edge(self, text: str) -> np.ndarray | None:
-        from ultron import ultron_voice
-
-        return ultron_voice.synth(text, self.s.get("voice") or None)
 
     def _local(self, text: str, gen: int) -> None:
         if not IS_WIN:
@@ -562,19 +571,27 @@ class Mouth:
             pass
 
     def _synth(self) -> None:
+        from ultron import ultron_voice
+
         while True:
-            gen, text = self.q.get()
+            gen, text, tamil = self.q.get()
             if gen != self.gen:
                 continue
             audio = None
-            if not self.s["private_voice"]:
+            if not self.s["private_voice"] and os.getenv("ULTRON_OFFLINE") != "1":
                 try:
-                    audio = self._edge(text)
+                    audio = ultron_voice.synth(text, self.s.get("voice") or None, tamil=tamil)
                 except Exception as exc:
                     log.warning(
                         "Online voice failed (%s); using the offline voice",
                         type(exc).__name__,
                     )
+            if audio is None and (tamil or ultron_voice.is_tamil(text)):
+                try:
+                    audio = ultron_voice.offline(text, tamil=True)
+                except Exception:
+                    log.warning("Offline Tamil voice unavailable")
+                    continue  # SAPI's default English voice cannot read Tamil.
             self.ready.put((gen, text, audio))
 
     def _loop(self) -> None:
@@ -594,6 +611,8 @@ class Mouth:
                 if gen == self.gen:
                     if audio is not None:
                         with AUDIO_LOCK:
+                            if gen != self.gen:
+                                continue
                             sd.play(*audio)
                             sd.wait()
                     else:
@@ -653,7 +672,7 @@ class Brain:
             *self.history[-12:],
         ]
         gen = self.mouth.gen
-        full = pending = ""
+        full = ""
         try:
             with httpx.stream(
                 "POST",
@@ -663,6 +682,9 @@ class Brain:
                     "conversation_id": "desktop",
                     "messages": messages,
                     "spoken": True,
+                    "language": _stt_language(),
+                    "corrections": os.getenv("ULTRON_STT_CORRECTIONS", "").replace(";", "\n")[:800],
+                    "local_only": os.getenv("ULTRON_OFFLINE") == "1",
                 },
             ) as r:
                 r.raise_for_status()
@@ -670,16 +692,19 @@ class Brain:
                     if gen != self.mouth.gen:  # interrupted
                         break
                     full += delta
-                    pending += delta
-                    while m := re.match(r"^([\s\S]*?[.!?…।])(\s+)", pending):
-                        self.mouth.say(_persona(m.group(1)))
-                        pending = pending[m.end() :]
         except Exception as exc:
             log.warning("Brain request failed: %s", exc)
             full = full or "Sorry sir, I can't reach my brain right now."
-            pending = pending or full
         if gen == self.mouth.gen:
-            self.mouth.say(_persona(pending))
+            from ultron import ultron_voice
+            from ultron.server.spoken_intent import speech_body
+
+            # The spoken endpoint returns a complete answer. Network chunks need
+            # not line up with sentences or the first Tamil word.
+            body = speech_body(full)
+            tamil = ultron_voice.is_tamil(body)
+            for part in re.split(r"(?<=[.!?…।])\s+", body):
+                self.mouth.say(_persona(part), tamil=tamil, gen=gen)
         # History goes back to the cloud, so it keeps "my creator" (no name).
         self.history.append({"role": "assistant", "content": full.strip()})
         return full
@@ -733,11 +758,6 @@ def list_mics() -> list[str]:
     ]
 
 
-# "Learn my voice" opens the voice setup in the window (recording there, never by ear:
-# by ear it learned Ultron's own prompts). The server answers it and "forget my voice".
-_LEARN = re.compile(r"\b(learn|train on|record|set up|remember) my voice\b", re.I)
-
-
 class Ears:
     def __init__(self, app: UltronApp):
         self.app = app
@@ -746,15 +766,11 @@ class Ears:
     def _models(self):
         from faster_whisper import WhisperModel
 
-        # No ready-made offline "Ultron" detector exists, so a tiny Whisper model checks the
-        # first moment of every burst of speech (~0.3 s on an idle CPU), then base.en hears the rest.
+        from ultron import conversation_stt
+
+        # Only the wake word uses an English model. Load multilingual speech lazily.
         wake = WhisperModel("tiny.en", device="cpu", compute_type="int8", cpu_threads=2)
-        stt = WhisperModel(
-            os.environ.get("ULTRON_DESKTOP_STT", "base.en"),
-            device="cpu",
-            compute_type="int8",
-        )
-        return wake, stt
+        return wake, conversation_stt
 
     @staticmethod
     def burst_text(wake, audio: np.ndarray) -> str:
@@ -883,6 +899,8 @@ class Ears:
         start = last_voice = time.time()
         voiced = bool(frames)
         while time.time() - start < 20:
+            if self.app.hud_listening:
+                return
             chunk = stream.read(CHUNK)[0][:, 0]
             frames.append(chunk)
             if float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2))) > max(
@@ -899,17 +917,32 @@ class Ears:
                 return
         audio = np.concatenate(frames).astype(np.float32) / 32768.0
         self.app.set_state("thinking")
-        # beam 5 + the words Ultron hears most: as fast as greedy here, fewer mishearings
-        # ("bug boundary"). For more accuracy set ULTRON_DESKTOP_STT=small (about 4x slower on CPU).
-        segs, _ = stt.transcribe(
-            audio,
-            language=_stt_language(),
-            beam_size=5,
-            vad_filter=True,
-            initial_prompt=_STT_HINTS,
-            hotwords=os.environ.get("ULTRON_STT_HOTWORDS", "").strip() or None,
-        )
-        text = " ".join(seg.text for seg in segs).strip()
+        # Check the whole utterance locally before sending any audio to Sarvam.
+        if not owner_voice(audio):
+            log.info("Ignored: not the owner's voice")
+            return
+        try:
+            result = stt.recognize(
+                audio,
+                _stt_language(),
+                online=(
+                    os.getenv("ULTRON_RECOGNITION") == "sarvam"
+                    and os.getenv("ULTRON_OFFLINE") != "1"
+                ),
+            )
+        except Exception as exc:
+            log.warning("Recognition failed: %s", type(exc).__name__)
+            if not self.app.hud_listening:
+                self.app.mouth.say("Please check the local speech model.")
+            return
+        if self.app.hud_listening:
+            return
+        if result.retry:
+            self.app.mouth.say(
+                stt.REPEAT if result.language == "ta" else "Please say that again."
+            )
+            return
+        text = result.text
         text = _WAKE_PREFIX.sub("", text).strip()
         log.info("Heard: %s", text[:200])
         if not text or _HALLUCINATION.match(text):
@@ -917,11 +950,6 @@ class Ears:
                 self.app.mouth.say("Yes, sir?")
                 self.app.conversing = True
             return
-        if not owner_voice(audio):
-            log.info("Ignored: not the owner's voice")
-            return
-        if _LEARN.search(text):
-            open_hud()
         if self.app.mouth.echo(text):
             log.info("Ignored: Ultron's own voice")
             return
@@ -1464,7 +1492,11 @@ class UltronApp:
                 d = client.get(
                     f"{API}/v1/ultron/events", params={"client": "desktop"}, timeout=5
                 ).json()
+                was_listening = self.hud_listening
                 self.hud_listening = bool(d.get("hud_listening"))
+                if self.hud_listening and not was_listening:
+                    self.conversing = False
+                    self.mouth.stop()  # cancel desktop playback and in-flight replies
                 vision = bool(d.get("vision_on"))
                 float_hud(vision and bool(d.get("vision_mini")))
                 self.pilot = (

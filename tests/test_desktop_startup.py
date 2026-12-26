@@ -122,6 +122,13 @@ def test_window_that_wont_launch_is_reported(services, monkeypatch):
     assert ultron_desktop.ensure_services() == ["The Ultron window (HUD) didn't start"]
 
 
+def test_restarts_existing_hud_if_it_exits_during_server_boot(services, monkeypatch):
+    monkeypatch.setattr(ultron_desktop, "_uses_local_omniroute", lambda: False)
+    monkeypatch.setattr(ultron_desktop, "_is_hud", lambda port: True)
+    assert ultron_desktop.ensure_services() == []
+    assert len(_spawned(services, "gui")) == 1
+
+
 def test_server_that_never_opens_its_port_is_reported(services, monkeypatch):
     monkeypatch.setattr(ultron_desktop, "_uses_local_omniroute", lambda: False)
     services["server_opens"] = False

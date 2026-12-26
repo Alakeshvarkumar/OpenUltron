@@ -158,6 +158,43 @@ def check_ai(keys: dict[str, str]) -> list[Check]:
     ]
 
 
+def start_voice_ollama(keys: dict[str, str]) -> None:
+    """Start the installed Windows app only for a configured local voice model."""
+    if sys.platform != "win32" or not keys.get("ULTRON_VOICE_MODEL"):
+        return
+    if keys.get("ULTRON_START_OLLAMA") == "0":
+        return
+    url = first_run.ollama_url(keys.get("OLLAMA_HOST") or None)
+    if url not in {"http://localhost:11434", "http://127.0.0.1:11434"}:
+        return
+    base = os.environ.get("LOCALAPPDATA")
+    if not base:
+        return
+    app = Path(base) / "Programs" / "Ollama" / "ollama app.exe"
+    try:
+        if not app.is_file():
+            return
+        # Do not launch a second copy while the existing server is loading.
+        try:
+            with socket.create_connection(("127.0.0.1", 11434), timeout=1):
+                return
+        except ConnectionRefusedError:
+            pass
+        say("  Starting Ollama for local voice replies...")
+        subprocess.Popen(
+            [str(app)], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        )
+        for _ in range(20):
+            time.sleep(0.5)
+            try:
+                with socket.create_connection(("127.0.0.1", 11434), timeout=0.5):
+                    return
+            except OSError:
+                continue
+    except OSError:
+        say("  Could not start Ollama. Open it from the Windows Start menu.")
+
+
 def check_local(keys: dict[str, str]) -> list[Check]:
     """The Ollama Ultron will use (the keys file's OLLAMA_HOST wins, as in the app)
     and its two models: the one that answers, and the one that reads the screen."""
@@ -178,7 +215,7 @@ def check_local(keys: dict[str, str]) -> list[Check]:
         return found
     found.append(Check(True, f"Ollama at {url}"))
     chat = keys.get("OMNIROUTE_LOCAL_FALLBACK") or first_run.DEFAULT_LOCAL_MODEL
-    vision = keys.get("ULTRON_VISION_MODEL") or first_run.DEFAULT_LOCAL_MODEL
+    vision = first_run.vision_model(keys, url, models)
     for what, model in (("Local model", chat), ("Screen-reading model", vision)):
         if what != "Local model" and model == chat:
             continue  # one model does both: checked once
@@ -680,6 +717,8 @@ def main(argv: list[str] | None = None) -> int:
     keys = first_run.read_keys()
     say("")
     say("Checking...")
+    if not args.no_start:
+        start_voice_ollama(keys)
     report(check_ai(keys) + check_local(keys) + check_install())
     if args.no_start:
         return 0

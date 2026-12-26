@@ -79,18 +79,18 @@ You can use either one alone. If you have both, [link them](#pc-and-phone-togeth
 
 ### 💻 On the PC
 
-- **Hands-free.** The "Ultron" wake word and speech-to-text run offline. Answers come back in a deep, metallic voice.
+- **Hands-free.** The "Ultron" wake word and speech-to-text run offline by default. Answers use a deep voice. Set `ULTRON_FX=1` to enable the layered metallic effect.
 - **Voice ID.** It learns your voice on your PC and ignores the ones it doesn't recognise, like the TV or a friend shouting "Ultron".
 - **Pilot.** It drives Windows apps and websites with its own red cursor, and reuses the windows and tabs you already have open. Press **Esc twice** or move the mouse to stop it.
 - **Instant commands.** Time, volume, media, brightness, lock and opening apps take about 0.1 s, with no AI call.
-- **Your day.** Reminders, a morning brief, Google Calendar, and Gmail that reads and drafts but never sends.
+- **Your day.** Reminders, a morning brief, Google Calendar, and Gmail that reads mail and holds drafts for your approval before sending.
 - **Vision mode.** Show your webcam a meal or a product and ask about it. Hold up an open palm to make Ultron stop talking.
 - **"What's on my screen?"** A model on your own PC looks and explains. The screenshot stays there.
 - **PC care.** System status, app usage, start-up apps, closing apps and clearing temporary files.
 - **Browser, files and clipboard.** It opens web pages, reads them, clicks and types in them, opens your files, and reads your clipboard when you ask.
 - **Telegram.** Send a text or a voice note from anywhere and get a voice reply.
-- **Languages.** English, Hindi and Brazilian Portuguese.
-- **The looks.** A floating orb on your desktop and a full-screen HUD. Prefer a face? Say *"humanoid mode"*.
+- **Languages.** English, Hindi, Brazilian Portuguese and Tamil (including Tanglish).
+- **The looks.** A floating orb on your desktop and a full-screen HUD. Prefer a face? Type *"humanoid mode"*.
 
 <div align="center">
 <img src="assets/ultron-looks.png" alt="The Ultron HUD on the PC: the red neural orb on the left, the humanoid Sentinel hologram on the right" width="820">
@@ -331,6 +331,9 @@ TELEGRAM_BOT_TOKEN=
 GMAIL_ADDRESS=
 GMAIL_APP_PASSWORD=
 
+# Optional Tavily key for public web and news queries
+TAVILY_API_KEY=
+
 # Optional: Google Calendar secret iCal URL (Calendar settings → "Secret address in iCal format")
 GOOGLE_CALENDAR_ICS=
 
@@ -345,7 +348,7 @@ ULTRON_VOICE=pt-BR-AntonioNeural
 ULTRON_DESKTOP_STT=small
 ```
 
-`ULTRON_STT_LANGUAGE` is the Whisper language code the orb listens for (default `en`). Use a multilingual Whisper model with it (`small` or `base`, not the default `base.en`). `ULTRON_REPLY_LANGUAGE` makes the orb always answer in that language, and `ULTRON_VOICE` picks a matching Edge neural voice. In the HUD, pick **Settings → Language you speak → Português (Brasil)**.
+`ULTRON_STT_LANGUAGE` defaults to `auto`. For Portuguese use `pt` with a downloaded multilingual model such as `small`. `ULTRON_REPLY_LANGUAGE` makes the orb answer in that language, and `ULTRON_VOICE` picks a matching Edge neural voice. In the HUD, pick **Settings → Language you speak → Português (Brasil)**.
 
 Then set the model in `~/.openjarvis/config.toml`:
 
@@ -387,9 +390,40 @@ Then open **http://localhost:5173/ultron**.
 
 ## More about the voice assistant
 
-- **Voice ID.** On first start Ultron asks you to read three short sentences and learns your voice. The voiceprint is a small file in `~/.openjarvis`, made by a local model, and never leaves your PC. Say "learn my voice" to redo it, or "forget my voice" to turn it off (both are also in Settings → Your voice).
+### Tamil and Tanglish on Windows
+
+1. In the voice window, open **Settings**. Pick **Whisper** for speech recognition and **Tamil / Tanglish** for the language. This gives Whisper a Tamil prompt for short mixed phrases. Use **Auto** for conversations that switch languages between turns. Turn the mic on again after switching.
+2. For natural speech choose **Ultron (Edge, online)**. Edge receives the reply text. The Tamil voice is `ta-IN-ValluvarNeural`, configurable with `ULTRON_TAMIL_VOICE=ta-IN-PallaviNeural`. Spoken replies containing Tamil keep the Tamil voice through English terms and headings. An English question can switch back to English on the next turn. The dictionary covers common Tanglish spellings, so uncommon names may sound different.
+3. For local recognition, replies and speech together, click **Use offline Tamil voice mode**. This uses a cached Whisper model, an installed Ollama model and the simpler eSpeak NG voice from `espeakng-loader` in the voice extra. On Windows, Start Ultron tries to start the installed Ollama app if a local voice model is explicitly configured and port 11434 is closed. Set `ULTRON_START_OLLAMA=0` to turn off that startup check. `ULTRON_VOICE_MODEL=gemma3:4b` selects that installed model. This preset affects the window. The desktop orb has separate settings below.
+4. Use **Speech vocabulary** to add comma-separated names, places and app names. Put common mishearings such as `karai kudi=Karaikudi` on separate lines in **Conversation corrections**. These hints go to the selected chat model for conversation only. They cannot approve commands.
+5. Whisper chooses downloaded multilingual Medium, Small or Base in that order, unless `ULTRON_DESKTOP_STT` selects a model. Double-click **Install-Tamil-Whisper.cmd** for a one-time Medium download from Hugging Face. Allow space for the download. Larger models can be slower on CPU. Quit from the tray and run **Start Ultron.cmd** after installation.
+6. To measure your own recognition, pause the orb and turn off the window mic, then run **Test-Tamil-Microphone.cmd**. Read each phrase after pressing Enter. This local practice test scores six phrases using Whisper in Tamil mode. It shows first attempts and results after one retry for unclear clips separately. It does not save audio, call tools, or test Voice ID or wake detection. Resume the mic after closing it.
+
+Try “இப்போ மணி என்ன?”, “Sky enna colour?” and “Chrome open pannunga”. The clock comes from the PC. App launches and supported controls (volume, brightness, scrolling, tabs, media, PC lock and Ultron restart) require a preview and **confirm action** or **உறுதி செய்**. After “Volume 50 பண்ணு”, “Yes Ultron, Volume 50 செய்” also works because the action and value match exactly. A bare “yes” repeats the preview. Say **cancel** or **வேண்டாம்** to discard the preview. “Open Chrome and search for Google Galaxy” previews a Google search in Chrome. Confirming sends the search terms to Google, even if the voice model runs locally. Voice ID still applies. If a short confirmation fails, try “confirm this action”. In online mode, spoken and typed questions use the same model to select enabled tools. **Pilot mode can stay off** for mail, public searches and ordinary questions. Pilot takes over typed PC tasks when enabled.
+
+**Live lookups in English, Tamil and Tanglish**
+
+Ask naturally by voice or text. Try “What arrived in my inbox most recently?”, “இன்றைய அறிவியல் செய்திகள் என்ன?” or “En inbox la unread mail ethana?”. There is no required wording. The model can use multiple tools in a turn. Voice has a smaller set of actions and asks for confirmation before making changes. Check previews carefully and use **confirm action**, **உறுதி செய்** or **urudhi sei**. The local-only conversation mode has no Gmail or live search access.
+
+- Configure the optional settings above in `~/.openjarvis/cloud-keys.env` and restart Ultron. On the PC, choose **Tools → Test Gmail and Tavily**. The check opens the inbox read-only and checks an identifier if mail exists. It also runs one public Tavily query, which uses your search quota. This check never reads message bodies or sends email.
+- Gmail can search the inbox, include already-read mail, count matches or retrieve previews of up to ten messages. It leaves read status unchanged. The configured AI provider receives filtered headers and short previews for summaries. An answer may appear in your transcript and be spoken aloud. Mail results are omitted from the activity log.
+- Normal web searches use Tavily first and can fall back to public search via DDGS. The connection test checks Tavily directly. Supporting links appear on screen and are skipped during speech. Turn off a tool in **Tools** to prevent its use.
+
+Ask “Laptop battery percentage evlo?” for a local battery reading.
+
+**Website questions.** Give a public URL or ask for a named website in English, Tamil or Tanglish. Try “Open python.org and find the latest release and its date”, “Google Chrome-ல accet.ac.in website open பண்ணி, CSE மற்றும் IT department heads யாருன்னு சொல்லு” or “Summarize the events on museum.example”. For browser launches, verify the proposed address and say **confirm action** or **உறுதி செய்**. Direct information questions use a separate temporary browser without opening another Chrome tab. For five minutes you can ask “On that site, what about weekend hours?” in the same conversation.
+
+The reader needs internet access and the browser extra. It checks up to seven public pages on the requested host (including its www variant). It cannot use your signed-in Chrome profile, fill forms, access paywalls or reliably read every file or interactive page. Link selection and answers use the configured model, which can receive the question, link labels and public excerpts. Name resolution and site search can send search terms to search providers. The transcript links to pages used for the answer. Check those links when accuracy matters. Offline mode disables website lookup.
+
+**Windows Calculator.** Ask “Open Calculator and multiply 5 by 5” or “Calculator-ல 5 × 5 பண்ணு”. For “Perform multiplication” without numbers, provide both numbers when asked, for example “5 and 5”. A spoken request to use Calculator needs “confirm action”. The app clears the current entry, enters the operation, presses equals and compares the display with a local calculation. If Ultron cannot verify the result, check Calculator in Standard mode. Ask “five times five” outside a Calculator conversation for just the answer.
+
+**Optional online recognition.** Put `SARVAM_API_KEY=your_key` in `%USERPROFILE%\.openjarvis\cloud-keys.env` and restart. Select **Sarvam** in the window. Sarvam receives audio clips and vocabulary for mixed-language recognition. Whisper takes over if the key or service is unavailable. Cloud-first chat can also send transcript text to your chat provider, even with Whisper selected. Keep keys out of the repository.
+
+**Desktop orb.** Say “Ultron” first. To use Tamil mode, add `ULTRON_STT_LANGUAGE=ta` in the same environment file. Add `ULTRON_RECOGNITION=sarvam` only to enable online recognition on the orb. Set `ULTRON_OFFLINE=1` for local orb speech, recognition and replies instead. Add names using `ULTRON_STT_HOTWORDS=Karaikudi,ACCET` and conversation hints using `ULTRON_STT_CORRECTIONS=karai kudi=Karaikudi` (separate pairs with a semicolon). Restart from the tray after editing.
+
+- **Voice ID.** On first start Ultron asks you to read three short sentences and learns your voice. The voiceprint is a small file in `~/.openjarvis`, made by a local model, and never leaves your PC. Type "learn my voice" to redo it, or "forget my voice" to turn it off (both are also in Settings → Your voice).
 - **The neural orb.** The HUD's core is a live WebGL2 dust cloud: it ripples as you talk, folds tighter the harder Ultron thinks, spins two rings while a tool runs and pulses as it speaks. Open `/ultron?orbdemo` to tour every state; Settings → Core switches back to the classic sphere.
-- **Two looks.** Say *"Ultron, humanoid mode"* (or *"back to the orb"*), or pick it in Settings → Look. Your choice is remembered.
+- **Two looks.** Type *"Ultron, humanoid mode"* (or *"back to the orb"*), or pick it in Settings → Look. Your choice is remembered.
 - **Safety.** Approval gates on side effects, an action log, CSRF + DNS-rebinding protection. Your name is swapped in on your PC after the reply comes back, never sent to the model.
 - **The whole OpenJarvis framework.** Agents, skills, presets, memory backends, evals and the learning loop are all still here via the `ultron` CLI:
 

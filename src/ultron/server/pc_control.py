@@ -459,6 +459,33 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         return f"I couldn't find an app called {target} on this PC."
 
     if name == "open_website":
+        if "chrome_search" in args or "chrome_url" in args:
+            from ultron.server.spoken_intent import chrome_query
+            from ultron.server.website import normalize_url, public_addresses
+
+            if "chrome_url" in args:
+                url = normalize_url(args["chrome_url"])
+                if not url or args != {"chrome_url": url} or said != f"open {url} in Chrome":
+                    return "Please repeat the website request."
+                if not public_addresses(url):
+                    return "I couldn't verify a public address for that website."
+                result = f"Opened {urlparse(url).hostname} in Chrome."
+            else:
+                query = chrome_query(said)
+                if not query or args["chrome_search"] != query:
+                    return "Please repeat the Chrome search."
+                url = "https://www.google.com/search?q=" + quote_plus(query)
+                result = f"Searching Google for {query} in Chrome."
+            # Never interpret the transcript as a URL, command line or browser flags.
+            for root in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+                base = os.environ.get(root)
+                if not base:
+                    continue
+                exe = Path(base) / "Google/Chrome/Application/chrome.exe"
+                if exe.is_file():
+                    subprocess.Popen([str(exe), url])
+                    return result
+            return "I couldn't find Google Chrome on this PC."
         raw = str(args.get("url_or_search", "")).strip()[:300]
         if not raw:
             return "Nothing to open."
@@ -494,6 +521,18 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         }
 
     if name == "system_status":
+        if args.get("battery_only"):
+            from ultron.ultron_voice import is_tamil
+
+            tamil = is_tamil(said)
+            try:
+                battery = psutil.sensors_battery()
+            except (AttributeError, OSError, NotImplementedError, psutil.Error):
+                battery = None
+            if battery is None:
+                return "பேட்டரி அளவைப் படிக்க முடியவில்லை." if tamil else "I couldn't read the battery level."
+            level = round(battery.percent)
+            return f"பேட்டரி {level} சதவீதம் இருக்கு." if tamil else f"The battery is at {level}%."
         disk = shutil.disk_usage("C:\\")
         mem = psutil.virtual_memory()
         # ponytail: rank by memory only; timing CPU per process took ~10 s on

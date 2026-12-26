@@ -16,7 +16,7 @@ import getpass
 import json
 import os
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
@@ -80,6 +80,7 @@ EXTRAS: tuple[tuple[str, str, bool], ...] = (
     ("TELEGRAM_BOT_TOKEN", "Telegram bot token, from @BotFather", True),
     ("GMAIL_ADDRESS", "Gmail address, to read mail and draft replies", False),
     ("GMAIL_APP_PASSWORD", "Gmail App password (not your real password)", True),
+    ("TAVILY_API_KEY", "Tavily API key for web and news search", True),
     ("GOOGLE_CALENDAR_ICS", 'Google Calendar "secret address in iCal format"', True),
 )
 
@@ -239,10 +240,16 @@ def ollama_host(text: str | None = None) -> str:
     return ollama_url(raw)
 
 
+def ollama_trust_env(url: str) -> bool:
+    """Keep loopback requests on this PC, even with a system HTTP proxy."""
+    return urlparse(url).hostname not in {"127.0.0.1", "localhost", "::1"}
+
+
 def ollama_list(url: str | None = None) -> list[LocalModel] | None:
     """The models in an Ollama, or None when nothing answers there."""
     try:
-        r = httpx.get(f"{ollama_url(url)}/api/tags", timeout=3)
+        base = ollama_url(url)
+        r = httpx.get(f"{base}/api/tags", timeout=3, trust_env=ollama_trust_env(base))
         r.raise_for_status()
         found = []
         for m in r.json().get("models", []):
@@ -268,6 +275,36 @@ def ollama_models(url: str | None = None) -> list[str] | None:
 def has_model(models: list[str], wanted: str) -> bool:
     wanted = wanted if ":" in wanted else f"{wanted}:latest"
     return wanted in models
+
+
+def vision_model(
+    settings: Mapping[str, str], url: str, models: list[str] | None = None
+) -> str:
+    """Prefer the configured or default reader, then a verified local voice model."""
+    configured = settings.get("ULTRON_VISION_MODEL", "").strip()
+    if configured:
+        return configured
+    candidate = settings.get("ULTRON_VOICE_MODEL", "").strip()
+    if not candidate or ollama_trust_env(url):
+        return DEFAULT_LOCAL_MODEL
+    if models is None:
+        models = ollama_models(url)
+    if (
+        not models
+        or has_model(models, DEFAULT_LOCAL_MODEL)
+        or not has_model(models, candidate)
+    ):
+        return DEFAULT_LOCAL_MODEL
+    try:
+        response = httpx.post(
+            f"{url}/api/show", json={"model": candidate}, timeout=3, trust_env=False
+        )
+        response.raise_for_status()
+        if "vision" in response.json().get("capabilities", []):
+            return candidate
+    except (httpx.HTTPError, ValueError, AttributeError, TypeError):
+        pass  # Older Ollama servers may not report capabilities.
+    return DEFAULT_LOCAL_MODEL
 
 
 def pull(url: str, model: str, say: Say) -> bool:
@@ -464,7 +501,7 @@ def _omniroute(say: Say) -> None:
 def _extras(ask: Ask, secret: Ask, say: Say, v: dict[str, str]) -> None:
     say("")
     if not _yes(
-        ask, "Add optional extras now (name, city, Telegram, Gmail, Calendar)?", False
+        ask, "Add optional extras now (name, city, Telegram, Gmail, Tavily, Calendar)?", False
     ):
         return
     for key, question, hidden in EXTRAS:
