@@ -243,6 +243,16 @@ def needs_clarification(text: str) -> bool:
     )
 
 
+def wants_tanglish(last: str, language: str | None) -> bool:
+    if language not in (None, "Tamil", "Tanglish") or re.search(
+        r"(?:தமிழில்|தமிழ்ல மட்டும்|only (?:in )?tamil|tamil only)", last, re.I
+    ):
+        return False
+    return language == "Tanglish" or bool(re.search(r"\btanglish\b", last, re.I)) or (
+        language == "Tamil" and bool(re.search(r"[a-zA-Z]{2,}", last))
+    )
+
+
 def conversation(
     messages: list[dict], aliases: str = "", language: str | None = None, *, rich_math: bool = False
 ) -> list[dict]:
@@ -271,7 +281,19 @@ def conversation(
         "and proper subscripts for chemical formulas. Keep prose outside math."
         if rich_math else " Use plain text, never LaTeX."
     )
-    if language:
+    if wants_tanglish(last, language):
+        prompt += (
+            " Reply in spoken Tamil mixed naturally with English (Tanglish) unless the user "
+            "requests a different language. Use everyday conversational Tamil in Tamil script. "
+            "Keep familiar English nouns and verbs in Latin script, including words the speaker "
+            "used. Use casual endings like இருக்கு, ஆகும், பண்ணும். For example: "
+            "இந்த file-ஐ open பண்ணினா details எல்லாம் தெரியும். "
+            "Avoid textbook Tamil, parenthetical translations and repeating both languages. "
+            "Use only Tamil and Latin scripts. This will be read aloud. No Markdown, "
+            "headings or numbered lists. Give one or two short sentences, at most 35 words "
+            "unless the user explicitly requests detail."
+        )
+    elif language:
         prompt += f" Reply in spoken {language} even if the transcript is in English."
     return [
         {"role": "system", "content": prompt},

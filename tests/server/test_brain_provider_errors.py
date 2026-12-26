@@ -50,8 +50,8 @@ def cloud(monkeypatch):
                 raise reply
             return httpx.Response(reply) if isinstance(reply, int) else _delta(reply)
 
-        def stream(method, url, timeout=None, **kw):
-            client = httpx.Client(transport=httpx.MockTransport(handler))
+        def stream(method, url, timeout=None, trust_env=True, **kw):
+            client = httpx.Client(transport=httpx.MockTransport(handler), trust_env=trust_env)
             return client.stream(method, url, **kw)
 
         monkeypatch.setattr(ultron_brain.httpx, "stream", stream)
@@ -174,7 +174,7 @@ def test_a_local_answer_cut_off_halfway_is_not_started_again(monkeypatch):
     monkeypatch.setattr(
         ultron_brain.httpx,
         "stream",
-        lambda m, u, timeout=None, **kw: client.stream(m, u, **kw),
+        lambda m, u, timeout=None, trust_env=True, **kw: client.stream(m, u, **kw),
     )
     said = []
     with pytest.raises(httpx.ReadTimeout):

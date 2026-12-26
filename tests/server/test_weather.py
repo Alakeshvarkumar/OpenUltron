@@ -77,6 +77,9 @@ class _Resp:
     def json(self) -> Any:
         return self._payload
 
+    def raise_for_status(self) -> None:
+        httpx.Response(self.status_code, request=httpx.Request("GET", "https://weather.test")).raise_for_status()
+
 
 def _fake_httpx(
     places: list[dict[str, Any]],
@@ -236,7 +239,7 @@ class TestGetWeather:
         _no_wait(monkeypatch)
         monkeypatch.setattr(b.httpx, "get", _fake_httpx([], status=429))
         out = b.get_weather("Toronto")
-        assert "error" in out
+        assert "HTTP 429" in out["error"]
 
     def test_empty_location_uses_home_city_env(self, monkeypatch) -> None:
         _no_wait(monkeypatch)

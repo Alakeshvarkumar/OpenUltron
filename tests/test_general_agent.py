@@ -2,6 +2,7 @@
 
 import json
 import unittest
+from datetime import date, datetime, timedelta
 from unittest.mock import Mock, patch
 
 import httpx
@@ -9,7 +10,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from ultron import owner_lock, voice_id
-from ultron.server import assistant_tools, pilot_mode, spoken_intent
+from ultron.server import assistant_tools, mail_dates, pilot_mode, spoken_intent
 from ultron.server import ultron_brain as b
 
 
@@ -102,6 +103,113 @@ class Agent(unittest.TestCase):
         self.assertEqual(data.count("Two results."), 1)
         self.inbox.assert_called_once_with(5, unread_only=True, query="subject:exam", count_only=False)
         self.assertEqual([m["role"] for m in self.context[-2:]], ["tool", "tool"])
+
+    def test_validate_entire_batch_before_access(self):
+        self.answers = [plan(("check_email", {}), ("web_search", {"query": 42}))]
+        self.assertIn("verify", self.ask("Check mail and search for news"))
+        self.inbox.assert_not_called()
+        self.web.assert_not_called()
+
+    def test_duplicate_lookup_does_not_drop_next_step(self):
+        first = ("web_search", {"query": "Chennai"})
+        self.answers = [plan(first), plan(first, ("web_search", {"query": "Madurai"})),
+                        {"content": "Here are both cities."}]
+        self.assertIn("both cities", self.ask("Compare Chennai and Madurai news"))
+        self.assertEqual([c.args[0] for c in self.web.call_args_list], ["Chennai", "Madurai"])
+        self.assertEqual(self.context[-2]["tool_call_id"], "id0")
+        self.assertIn("Information", self.context[-2]["content"])
+
+    def test_yesterday_uses_supplied_history_only(self):
+        for spoken, question in [(False, "What about yesterday?"), (True, "நேற்று?"),
+                                 (True, "Nethu?")]:
+            self.answers = [{"content": "Checking."}]
+            messages = [{"role": "user", "content": "Chennai news today"},
+                        {"role": "assistant", "content": "Today's headlines."},
+                        {"role": "user", "content": question}]
+            self.client.post("/v1/ultron/reply", json={"messages": messages,
+                                                        "spoken": spoken}).raise_for_status()
+            self.assertIn("yesterday, local time", self.context[0]["content"])
+            self.assertIn("Chennai news today", str(self.context))
+            self.assertNotIn("draft_email", self.offered)
+        self.answers = [{"content": "Which topic?"}]
+        self.assertIn("Which topic", self.ask("What about yesterday?"))
+        self.assertNotIn("Chennai", str(self.context))
+        self.assertFalse(self.offered)
+
+    def test_inbox_timeout_retries_once_and_sanitizes_failure(self):
+        self.inbox.side_effect = [TimeoutError("private"), TimeoutError("private")]
+        self.answers = [plan(("check_email", {})), {"content": "Connection timed out."}]
+        self.ask("Check my inbox")
+        self.assertEqual(self.inbox.call_count, 2)
+        self.assertIn("connection timed out", self.context[-1]["content"])
+        self.assertNotIn("private", self.context[-1]["content"])
+
+    def test_local_day_replaces_invented_dates_preserves_sender(self):
+        day = date(2026, 1, 1)
+        for phrase in ("நேற்று?", "What about yesterday?", "Nethu?"):
+            self.assertEqual(mail_dates.resolve(phrase, day), date(2025, 12, 31))
+        self.assertIsNone(mail_dates.resolve("compare yesterday and today", day))
+        self.assertIsNone(mail_dates.resolve("since yesterday", day))
+        args = mail_dates.arguments(
+            {"query": "from:team after:2025/02/16 before:2025/02/17 newer_than:1d"},
+            "How many unread emails today?", day)
+        self.assertTrue(args["count_only"] and args["unread_only"])
+        self.assertEqual(args["query"], f"from:team after:{int(datetime(2026, 1, 1).timestamp())} "
+                         f"before:{int(datetime(2026, 1, 2).timestamp())}")
+
+    def test_count_follows_user_topic_and_corrects_wrong_model_answer(self):
+        self.inbox.return_value = {"matched_total": 5}
+        history = [{"role": "user", "content": "Count Gmail today including read and unread"},
+                   {"role": "assistant", "content": "2025-02-17: 13"}]
+        for spoken, question, offset in [(False, "What about yesterday?", 1),
+                                         (True, "இன்று?", 0), (True, "Nethu?", 1)]:
+            history.append({"role": "user", "content": question})
+            self.answers = [plan(("check_email", {"query": "is:unread after:2025/02/16",
+                                                   "unread_only": True})), {"content": "2025-02-16: 17"}]
+            r = self.client.post("/v1/ultron/reply/stream", json={"messages": history, "spoken": spoken})
+            day = date.today() - timedelta(days=offset)
+            self.assertIn(str(day), r.text)
+            self.assertNotIn("2025-02-16", r.text)
+            self.assertIn("5", r.text.split(":")[-1])
+            self.assertTrue(self.inbox.call_args.kwargs["count_only"])
+            self.assertFalse(self.inbox.call_args.kwargs["unread_only"])
+            history.append({"role": "assistant", "content": r.text})
+        b._tools_off.return_value = {"check_email"}
+        self.answers = [plan(("check_email", {}))]
+        self.assertIn("verify", self.ask("Count Gmail today"))
+        self.assertEqual(self.inbox.call_count, 3)
+
+    def test_tanglish_style_only_for_mixed_speech(self):
+        def prompt(q):
+            return spoken_intent.conversation([{"role": "user", "content": q}], language="Tamil")[0]["content"]
+        self.assertIn("mixed naturally", prompt("Battery எப்படி charge ஆகுது?"))
+        self.assertNotIn("mixed naturally", prompt("மழை எப்படி உருவாகிறது?"))
+        self.assertNotIn("mixed naturally", prompt("Solar panel பற்றி தமிழில் சொல்லுங்கள்"))
+
+    def test_tanglish_script_repair_has_no_tools_or_number_changes(self):
+        original = "Output 10% കുറയും."
+        fixed = "Output 10% குறையும்."
+        with patch.object(b, "_chat", side_effect=[
+            {"content": fixed}, {"content": "Output 99% குறையும்."},
+            plan(("draft_email", {})),
+        ]) as edit:
+            self.assertEqual(b._clean_tanglish(original, "Tanglish", False), fixed)
+            self.assertEqual(b._clean_tanglish(original, "Tanglish", False), original)
+            self.assertEqual(b._clean_tanglish(original, "Tanglish", False), original)
+            self.assertTrue(all(c.kwargs["tools"] is False for c in edit.call_args_list))
+            self.assertEqual(b._clean_tanglish("**சரி**", "Tanglish", False), "சரி")
+            self.assertEqual(edit.call_count, 3)
+
+    def test_lookup_recovery_and_permanent_failure(self):
+        lookup = Mock(side_effect=[httpx.ReadTimeout("timeout"), "ok"])
+        self.assertEqual(b._retry_lookup(lookup), "ok")
+        for status in (401, 403, 429, 503):
+            response = httpx.Response(status, headers={"Retry-After": "10"} if status == 503 else {})
+            lookup = Mock(side_effect=httpx.HTTPStatusError(
+                "refused", request=httpx.Request("GET", "https://example.org"), response=response))
+            with self.assertRaises(httpx.HTTPStatusError):
+                b._retry_lookup(lookup)
+            lookup.assert_called_once()
 
     def test_external_result_cannot_request_mail(self):
         self.answers = [plan(("web_search", {"query": "public"})), plan(("check_email", {}))]
