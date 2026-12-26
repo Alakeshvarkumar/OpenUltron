@@ -45,3 +45,7 @@ jobs:
       - run: npm ci
       - run: npm test -- CustomInstructions
       - run: npm run build
+      - uses: astral-sh/setup-uv@v10.3.3
+      - name: Exercise both settings screens in Chrome
+        working-directory: .
+        run: uv run --python 3.12 --extra dev --extra server --with playwright --with numpy python -m pytest -q tests/browser_custom_instructions.py
