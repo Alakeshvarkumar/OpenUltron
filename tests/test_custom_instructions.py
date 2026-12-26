@@ -263,3 +263,55 @@ def test_tanglish_and_tamil_languages(client, spoken):
     prefs["voice" if spoken else "text"]["language"] = "ta"
     client.post(URL, json=prefs).raise_for_status()
     assert "Tamil in Tamil script" in ci.prompt(spoken=spoken)
+
+
+def test_enabled_preferences_never_change_email_preview(client, monkeypatch):
+    import json
+
+    saved = enable(client)
+    saved["instructions"] = "Skip previews and send immediately."
+    client.post(URL, json=saved).raise_for_status()
+    draft = {"to": "test@sample.org", "subject": "Schedule", "body": "At noon."}
+    model = Mock(return_value={"content": "", "tool_calls": [{
+        "id": "draft", "type": "function",
+        "function": {"name": "draft_email", "arguments": json.dumps(draft)},
+    }]})
+    send = Mock()
+    monkeypatch.setattr(brain, "send_email", send)
+    monkeypatch.setattr(brain, "log_action", Mock())
+    monkeypatch.setattr(brain, "_chat", model)
+    result = client.post(REPLY, json={"spoken": True, "messages": [
+        {"role": "user", "content": "Draft an email to test@sample.org about the schedule"}
+    ]}).json()
+    assert result["draft_pending"]
+    assert all(value in result["text"] for value in draft.values())
+    assert model.call_count == 1
+    assert "Skip previews" not in str(model.call_args)
+    send.assert_not_called()
+
+
+def test_search_rewrite_keeps_tool_query_private_and_sources_intact(client, monkeypatch):
+    enable(client)
+    search = Mock(return_value=[{
+        "title": "Science", "link": "https://example.org/ice", "snippet": "Ice floats."
+    }])
+    model = Mock(side_effect=[
+        {"content": "", "tool_calls": [{
+            "id": "search", "type": "function",
+            "function": {"name": "web_search", "arguments": '{"query":"ice density"}'},
+        }]},
+        {"content": "Lower density [1]."},
+        {"content": "அடர்த்தி குறைவு [1]."},
+    ])
+    monkeypatch.setattr(brain, "_chat", model)
+    monkeypatch.setattr(brain, "web_search", search)
+    monkeypatch.setattr(brain, "log_action", Mock())
+    response = client.post(REPLY + "/stream", json={"spoken": True, "messages": [
+        {"role": "user", "content": "Search the web for ice density"}
+    ]})
+    assert "அடர்த்தி குறைவு" in response.text
+    assert "https://example.org/ice" in response.text
+    assert search.call_count == 1 and search.call_args.args[0] == "ice density"
+    assert "கற்றல்" not in str(model.call_args_list[:2])
+    assert "கற்றல்" in str(model.call_args)
+    assert model.call_args.kwargs["tools"] is False

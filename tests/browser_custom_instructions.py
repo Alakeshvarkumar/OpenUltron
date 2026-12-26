@@ -59,6 +59,8 @@ def test_settings_round_trip():
         expect(editor.get_by_role("status")).to_have_text("Saved")
 
         page.goto(base + "/ultron")
+        support = page.get_by_role("dialog", name="Support Ultron")
+        support.get_by_role("button", name="Close", exact=True).click()
         page.get_by_role("button", name="Settings", exact=True).click()
         page.locator("summary").filter(has_text="Custom instructions").click()
         expect(editor.get_by_label("About you")).to_have_value("தமிழ்")

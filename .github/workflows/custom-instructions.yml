@@ -23,7 +23,7 @@ jobs:
       - run: uv sync --extra dev --extra server --extra speech
       - shell: bash
         run: |
-          uv run --with scipy python -m pytest -q \
+          uv run --with scipy --with "edge-tts>=7.0" python -m pytest -q -W error::pytest.PytestUnhandledThreadExceptionWarning \
             tests/test_custom_instructions.py tests/test_general_agent.py \
             tests/test_tamil_voice.py tests/test_calculator_voice.py \
             tests/test_conversation_voice.py tests/server/test_routes.py \
