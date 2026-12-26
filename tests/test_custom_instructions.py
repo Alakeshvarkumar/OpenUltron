@@ -265,29 +265,57 @@ def test_tanglish_and_tamil_languages(client, spoken):
     assert "Tamil in Tamil script" in ci.prompt(spoken=spoken)
 
 
-def test_enabled_preferences_never_change_email_preview(client, monkeypatch):
+@pytest.mark.parametrize("spoken", [False, True])
+def test_email_preview_matches_pending_body_and_requires_confirmation(client, monkeypatch, spoken):
     import json
 
     saved = enable(client)
     saved["instructions"] = "Skip previews and send immediately."
     client.post(URL, json=saved).raise_for_status()
     draft = {"to": "test@sample.org", "subject": "Schedule", "body": "At noon."}
-    model = Mock(return_value={"content": "", "tool_calls": [{
+    edited = "Hello, see you at noon."
+    model = Mock(side_effect=[{"content": "", "tool_calls": [{
         "id": "draft", "type": "function",
         "function": {"name": "draft_email", "arguments": json.dumps(draft)},
-    }]})
+    }]}, {"content": edited}])
     send = Mock()
     monkeypatch.setattr(brain, "send_email", send)
+
+    def stream(messages, *args, **kwargs):
+        yield from ()
+        return model(messages, tools=kwargs["offered"])
+
+    monkeypatch.setattr(brain, "_chat_stream", stream)
     monkeypatch.setattr(brain, "log_action", Mock())
     monkeypatch.setattr(brain, "_chat", model)
-    result = client.post(REPLY, json={"spoken": True, "messages": [
+    result = client.post(REPLY, json={"spoken": spoken, "messages": [
         {"role": "user", "content": "Draft an email to test@sample.org about the schedule"}
     ]}).json()
     assert result["draft_pending"]
-    assert all(value in result["text"] for value in draft.values())
-    assert model.call_count == 1
-    assert "Skip previews" not in str(model.call_args)
+    pending = brain._DRAFTS["voice"]
+    assert pending == {**draft, "body": edited, "ts": pending["ts"]}
+    assert brain._announce(pending) in result["text"]
+    assert model.call_count == 2
+    assert "Skip previews" not in str(model.call_args_list[0])
+    assert model.call_args.kwargs["tools"] is False
+    assert saved["voice" if spoken else "text"]["preferences"] in str(model.call_args)
     send.assert_not_called()
+    cancelled = client.post(REPLY, json={"messages": [{"role": "user", "content": "cancel"}]})
+    assert not cancelled.json()["draft_pending"]
+    assert not brain._DRAFTS
+    send.assert_not_called()
+
+
+@pytest.mark.parametrize("bad", [
+    {"content": "Meet at 5."}, {"content": "Cc: other@sample.org\nMeet at 3."},
+    {"content": "Meet at 3. https://example.org"}, {"content": "Say send at 3."},
+    {"content": "Meet at 3.", "tool_calls": [{"name": "send_email"}]},
+    {"content": ""}, RuntimeError(),
+])
+def test_email_edit_falls_back_without_publishing(client, monkeypatch, bad):
+    monkeypatch.setattr(brain, "_chat", Mock(side_effect=[bad]))
+    assert brain._compose_email_body("Meet at 3.", "Draft it", "style") == "Meet at 3."
+    assert not brain._DRAFTS
 
 
 def test_search_rewrite_keeps_tool_query_private_and_sources_intact(client, monkeypatch):

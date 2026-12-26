@@ -41,7 +41,12 @@ def test_every_tool_is_listed_on_with_a_group(client):
 
 def test_a_switched_off_tool_is_not_offered_and_not_run(client, monkeypatch):
     ran = []
-    monkeypatch.setattr(brain, "_run_tool_raw", lambda *a: ran.append(a) or "ran")
+
+    def run(*args, confirmed=False, draft_style=""):
+        ran.append((args[1], confirmed, draft_style))
+        return "ran"
+
+    monkeypatch.setattr(brain, "_run_tool_raw", run)
 
     assert switch(client, "web_search", False).json() == {"on": False}
     assert "web_search" not in names(brain._tools())
@@ -53,6 +58,7 @@ def test_a_switched_off_tool_is_not_offered_and_not_run(client, monkeypatch):
     switch(client, "web_search", True)
     assert "web_search" in names(brain._tools())
     assert brain._run_tool("c", "web_search", {"query": "x"}) == "ran"
+    assert ran == [("web_search", False, "")]
 
 
 def test_a_call_written_as_text_is_still_recognised_and_refused(client):

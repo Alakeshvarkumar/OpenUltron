@@ -14,7 +14,9 @@ Switching personalization off retains the saved values. To remove the saved text
 
 Settings start empty and disabled. The server stores them as plain UTF-8 JSON in its configuration directory, normally `~/.openjarvis/custom_instructions.json`. Keep passwords and keys out of these fields. An enabled channel sends the relevant settings to the model answering that request. Use local-only mode to keep model processing on the PC. When owner lock is active, only an authorized owner window can read or edit settings or use them in an answer.
 
-Personalization applies to conversational model replies. Direct commands, fixed messages, Pilot actions, email drafts awaiting approval and confirmation prompts keep their existing behavior. The tool planner never receives the settings. Agent replies may take longer because an additional model call with no tools adapts the final answer. If that step fails or changes source references, the original answer is used.
+Personalization applies to conversational model replies and new Gmail draft bodies. For example, set a preference such as “Start email bodies with Hello team and use a short closing.” The request channel selects the preferences. The editor leaves the recipient and subject unchanged. Review the full preview before confirming. Cancel to discard the draft. Changing settings does not edit an existing pending draft.
+
+The tool planner never receives the settings. A separate model call without tools edits the reply or email body. This can take extra time. If editing fails or changes source references, the original is used. Drafts from the offline fallback and bodies containing detected secrets skip editing. Direct commands, fixed messages, Pilot actions and confirmation prompts keep their existing behavior.
 
 ## Verification
 
