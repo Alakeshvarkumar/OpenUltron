@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { CustomInstructions } from '../components/CustomInstructions';
 import {
   Palette,
   Globe,
@@ -711,6 +712,10 @@ export function SettingsPage() {
             <SettingRow label="Web Search" description="Tavily key for web search tool">
               <ApiKeyInput keyName="TAVILY_API_KEY" placeholder="tvly-..." toolName="web_search" />
             </SettingRow>
+          </Section>
+
+          <Section title="Custom instructions">
+            <CustomInstructions />
           </Section>
 
           {/* Memory */}

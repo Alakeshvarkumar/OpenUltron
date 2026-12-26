@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field
 from ultron import languages
 from ultron.engine.openai_compat_engines import normalize_openai_base_url
 from ultron.first_run import has_model, ollama_host, ollama_models, ollama_trust_env
-from ultron.server import calculator, site_reader, spoken_intent, website
+from ultron.server import calculator, custom_instructions, site_reader, spoken_intent, website
 from ultron.server.cloud_router import _int_env
 from ultron.server.ultron_safety import log_action, recent_actions, redact
 
@@ -2386,14 +2386,14 @@ def hud_listening() -> bool:
     return time.time() - assistant_tools._HUD_LISTENING["at"] < HUD_LISTENING_S
 
 
-def reply_stream(conv: str, messages: list[dict[str, Any]]):
+def reply_stream(conv: str, messages: list[dict[str, Any]], *, style: str = ""):
     """Answer the conversation, yielding text as it is generated."""
-    for item in reply_events(conv, messages):
+    for item in reply_events(conv, messages, style=style):
         if isinstance(item, str):
             yield item
 
 
-def reply_events(conv: str, messages: list[dict[str, Any]]):
+def reply_events(conv: str, messages: list[dict[str, Any]], *, style: str = ""):
     """Like reply_stream, but also yields small status dicts for the HUD orb.
 
     Text comes as str. Status comes as dicts:
@@ -2460,7 +2460,7 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
         yield from pilot_mode.run(conv, last)
         return
 
-    yield from _agent_events(conv, messages, last)
+    yield from _agent_events(conv, messages, last, style=style)
 
 
 _AGENT_POLICY = (
@@ -2549,7 +2549,34 @@ def _valid_arguments(schema: dict, args: Any) -> bool:
     return True
 
 
-def _agent_events(conv: str, messages: list[dict[str, Any]], last: str, *, spoken: bool = False):
+def _personalized_answer(style: str, last: str, text: str, *, spoken: bool, offline: bool) -> str:
+    """Do not re-enter the agent loop, even if the model emits a tool call."""
+    if not style or not text or text == _SUMMARY_UNAVAILABLE:
+        return text
+    if spoken:
+        style += "\nUse natural spoken sentences suitable for speech synthesis."
+    if _adhd_on():
+        style += "\n" + _ADHD_STYLE
+    messages = custom_instructions.final_messages(style, last, text)
+    try:
+        result = _offline_answer(messages) if offline else _chat(messages, tools=False, voice=spoken)
+        answer = _thought_out(result.get("content") or "").strip()
+        if (
+            not answer or result.get("tool_calls") or _TEXT_CALL_START.search(answer)
+            or _bare_call(answer) or _text_tool_calls(answer) or EVENT_MARK in answer
+            or ("[" in text and re.findall(r"\[\d+\]", text) != re.findall(r"\[\d+\]", answer))
+        ):
+            return text
+        return answer
+    except Exception as exc:
+        logger.warning("Custom reply unavailable (%s)", type(exc).__name__)
+        return text
+
+
+def _agent_events(
+    conv: str, messages: list[dict[str, Any]], last: str, *, spoken: bool = False,
+    style: str = "",
+):
     """One tool loop for the HUD, desktop voice and typed clients."""
     from ultron.server import assistant_tools
 
@@ -2678,7 +2705,9 @@ def _agent_events(conv: str, messages: list[dict[str, Any]], last: str, *, spoke
             except StopIteration as stop:
                 msg = stop.value or {}
                 break
-            if muted:
+            # With personalization, hold the draft until we know it is an
+            # answer. Tool events and code-generated confirmations stay live.
+            if muted or style:
                 continue
             if live:
                 if _TEXT_CALL_START.search(
@@ -2748,6 +2777,10 @@ def _agent_events(conv: str, messages: list[dict[str, Any]], last: str, *, spoke
                     },
                 ]
                 continue
+            if style and text and not text.startswith("<"):
+                text = _personalized_answer(
+                    style, last, text, spoken=spoken, offline=bool(msg.get("offline"))
+                )
             if not live and text and not text.startswith("<"):
                 yield (" " if shown else "") + text
                 shown = True
@@ -2855,9 +2888,9 @@ def _agent_events(conv: str, messages: list[dict[str, Any]], last: str, *, spoke
     )
 
 
-def reply(conv: str, messages: list[dict[str, Any]]) -> tuple[str, bool]:
+def reply(conv: str, messages: list[dict[str, Any]], *, style: str = "") -> tuple[str, bool]:
     """Answer the conversation. Returns (text, draft_pending)."""
-    text = "".join(reply_stream(conv, messages)).strip()
+    text = "".join(reply_stream(conv, messages, style=style)).strip()
     return text, conv in _DRAFTS
 
 
@@ -2991,17 +3024,17 @@ def _ollama_answer(messages: list[dict[str, Any]]) -> dict[str, Any]:
     return data["message"]
 
 
-def _spoken_answer(req: _ReplyRequest) -> str:
-    return "".join(item for item in _spoken_events(req) if isinstance(item, str))
+def _spoken_answer(req: _ReplyRequest, *, style: str = "") -> str:
+    return "".join(item for item in _spoken_events(req, style=style) if isinstance(item, str))
 
 
-def _spoken_events(req: _ReplyRequest):
+def _spoken_events(req: _ReplyRequest, *, style: str = ""):
     """Keep audio in one language across tool rounds. Only narrate the final answer."""
-    answer = yield from _voice_turn(req)
+    answer = yield from _voice_turn(req, style=style)
     yield answer
 
 
-def _voice_turn(req: _ReplyRequest):
+def _voice_turn(req: _ReplyRequest, *, style: str = ""):
     from ultron import conversation_stt, ultron_voice
     from ultron.server import assistant_tools
 
@@ -3070,13 +3103,13 @@ def _voice_turn(req: _ReplyRequest):
         language = os.getenv("ULTRON_REPLY_LANGUAGE", "").strip() or language
     messages = spoken_intent.conversation(req.messages, req.corrections, language, rich_math=req.rich_math)
     if req.local_only:
-        msg = _offline_answer(messages)
+        msg = _offline_answer(_with_reply_style(messages, style))
         content = _thought_out(msg.get("content") or "").strip()
         if msg.get("tool_calls") or _TEXT_CALL_START.search(content):
             return repeat
     else:
         parts = []
-        for item in _agent_events(conv, messages, last, spoken=True):
+        for item in _agent_events(conv, messages, last, spoken=True, style=style):
             if isinstance(item, str):
                 parts.append(item)
             else:
@@ -3087,7 +3120,16 @@ def _voice_turn(req: _ReplyRequest):
     return spoken_intent.spoken_text(content, rich_math=req.rich_math) or repeat
 
 
-def _local_typed_answer(req: _ReplyRequest) -> str:
+def _with_reply_style(messages: list[dict], style: str) -> list[dict]:
+    if not style:
+        return messages
+    if messages and messages[0].get("role") == "system":
+        first = {**messages[0], "content": str(messages[0].get("content") or "") + "\n" + style}
+        return [first, *messages[1:]]
+    return [{"role": "system", "content": style}, *messages]
+
+
+def _local_typed_answer(req: _ReplyRequest, *, style: str = "") -> str:
     if req.messages and req.messages[-1].get("role") == "user":
         last = str(req.messages[-1].get("content") or "")
         if web := _website_reply(req.conversation_id, last, local_only=True):
@@ -3105,21 +3147,23 @@ def _local_typed_answer(req: _ReplyRequest) -> str:
         if calculation is not None:
             _DRAFTS.pop(req.conversation_id, None)
             return calculation
-    return _thought_out(_offline_answer(req.messages).get("content") or "")
+    messages = _with_reply_style(req.messages, style)
+    return _thought_out(_offline_answer(messages).get("content") or "")
 
 
 @ultron_router.post("/v1/ultron/reply")
 def ultron_reply(req: _ReplyRequest, request: Request) -> dict[str, Any]:
     _check(request, json_body=True)
+    style = custom_instructions.prompt(spoken=req.spoken)
     try:
         if req.spoken:
-            text = _spoken_answer(req)
+            text = _spoken_answer(req, style=style)
             pending = _confirm_pending(req.conversation_id)
         elif req.local_only:
-            text = _local_typed_answer(req)
+            text = _local_typed_answer(req, style=style)
             pending = False
         else:
-            text, pending = reply(req.conversation_id, req.messages)
+            text, pending = reply(req.conversation_id, req.messages, style=style)
     except _NoBrain as exc:
         logger.warning("Ultron reply failed: %s", exc)
         raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -3137,6 +3181,8 @@ def ultron_reply_stream(req: _ReplyRequest, request: Request) -> StreamingRespon
     in so the HUD orb can show thinking effort and tool use.
     """
     _check(request, json_body=True)
+    # Capture owner authorization before the streaming worker changes context.
+    style = custom_instructions.prompt(spoken=req.spoken)
 
     def body():
         from ultron.server import assistant_tools
@@ -3144,7 +3190,7 @@ def ultron_reply_stream(req: _ReplyRequest, request: Request) -> StreamingRespon
         said = ""  # each sentence is remembered as soon as it's complete
         try:
             if req.spoken:
-                for item in _spoken_events(req):
+                for item in _spoken_events(req, style=style):
                     if isinstance(item, str):
                         said = item
                         yield item
@@ -3152,7 +3198,7 @@ def ultron_reply_stream(req: _ReplyRequest, request: Request) -> StreamingRespon
                         yield event_frame(item)
                 return
             if req.local_only:
-                said = _local_typed_answer(req)
+                said = _local_typed_answer(req, style=style)
                 yield said
                 return
             messages = req.messages
@@ -3177,7 +3223,7 @@ def ultron_reply_stream(req: _ReplyRequest, request: Request) -> StreamingRespon
                     yield event_frame({"type": "tool", "name": "look", "phase": "end"})
                 logger.info("Vision mode saw: %s", seen[:160])
                 messages = vision_mode.with_view(messages, seen)
-            for item in reply_events(req.conversation_id, messages):
+            for item in reply_events(req.conversation_id, messages, style=style):
                 if isinstance(item, str):
                     said += item
                     if re.search(r"[.!?।]\s*$", said):
@@ -3381,6 +3427,38 @@ def ultron_speak(req: _SpeakRequest, request: Request) -> Response:
         media_type="audio/wav",
         headers={"Cache-Control": "no-store"},
     )
+
+
+def _instructions_access(request: Request, *, writing: bool = False) -> None:
+    _check(request, json_body=writing)
+    if not custom_instructions.authorized():
+        raise HTTPException(status_code=403, detail="Owner lock is on")
+
+
+@ultron_router.get("/v1/ultron/custom-instructions")
+def get_custom_instructions(request: Request, response: Response):
+    _instructions_access(request)
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return custom_instructions.load()
+    except (OSError, ValueError) as exc:
+        raise HTTPException(500, "Cannot read custom instructions") from exc
+
+
+@ultron_router.post("/v1/ultron/custom-instructions")
+def set_custom_instructions(
+    req: custom_instructions.Instructions, request: Request, response: Response
+):
+    _instructions_access(request, writing=True)
+    response.headers["Cache-Control"] = "no-store"
+    if req.model_fields_set != set(custom_instructions.Instructions.model_fields):
+        raise HTTPException(422, "Send all settings and their revision")
+    try:
+        return custom_instructions.save(req)
+    except custom_instructions.Conflict as exc:
+        raise HTTPException(409, "Settings changed. Reload before saving.") from exc
+    except (OSError, ValueError) as exc:
+        raise HTTPException(500, "Cannot save custom instructions") from exc
 
 
 class _Accessibility(BaseModel):

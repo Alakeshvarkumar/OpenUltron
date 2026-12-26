@@ -17,7 +17,11 @@ export async function* streamChat(
   const base = getBase();
   const response = await fetch(`${base}/v1/chat/completions`, {
     method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json', ...timeZoneHeaders() }),
+    headers: authHeaders({
+      'Content-Type': 'application/json',
+      'X-Ultron-Reply-Preferences': 'text',
+      ...timeZoneHeaders(),
+    }),
     body: JSON.stringify(request),
     signal,
   });

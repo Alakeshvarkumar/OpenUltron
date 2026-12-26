@@ -1,0 +1,53 @@
+.ci-editor {
+  --ci-line: var(--line, var(--color-border, #8596a6));
+  --ci-accent: var(--acc, var(--color-accent, #147b81));
+  color: var(--text, var(--color-text, inherit));
+  font-size: 14px;
+  line-height: 1.5;
+}
+.ci-editor fieldset, .ci-editor .ci-channel {
+  display: grid;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+  gap: 14px;
+}
+.ci-editor .ci-channel {
+  border-top: 1px solid var(--ci-line);
+  padding-top: 14px;
+}
+.ci-editor label { display: grid; gap: 6px; min-width: 0; }
+.ci-editor label.ci-toggle, .ci-editor .ci-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 9px;
+  color: inherit;
+  font-weight: 600;
+}
+.ci-editor input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--ci-accent); }
+.ci-editor textarea, .ci-editor select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 9px 10px;
+  background: var(--color-surface, transparent);
+  color: inherit;
+  border: 1px solid var(--ci-line);
+  border-radius: 8px;
+  resize: vertical;
+  font: inherit;
+}
+.ci-editor p, .ci-editor [role="status"] { margin: 0; font-size: 13px; font-weight: 400; opacity: .85; }
+.ci-editor button {
+  padding: 8px 14px;
+  border: 1px solid var(--ci-accent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ci-accent) 12%, transparent);
+  color: inherit;
+  cursor: pointer;
+  font-weight: 600;
+}
+.ci-editor button:disabled { opacity: .55; cursor: default; }
+.ci-editor [role="alert"] { margin-top: 8px; }

@@ -297,6 +297,14 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
                 bus=getattr(request.app.state, "bus", None),
                 memory_service=getattr(request.app.state, "memory_service", None),
             )
+        # Only opt in for the desktop chat UI. A generic OpenAI client must
+        # never receive this user's preferences or send them to its own model.
+        style = ""
+        if request.headers.get("x-ultron-reply-preferences") == "text":
+            from ultron.server import custom_instructions, ultron_brain
+
+            ultron_brain._check(request, json_body=True)
+            style = await asyncio.to_thread(custom_instructions.prompt, spoken=False)
         if use_server_agent:
             return await _handle_agent_stream(
                 agent,
@@ -306,6 +314,8 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
                 trace_store=getattr(request.app.state, "trace_store", None),
                 bus=getattr(request.app.state, "bus", None),
                 memory_service=getattr(request.app.state, "memory_service", None),
+                style=style,
+                reply_engine=engine,
             )
         return await _handle_stream(
             engine,
@@ -316,6 +326,7 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
             app_config=config,
             bus=getattr(request.app.state, "bus", None),
             memory_service=getattr(request.app.state, "memory_service", None),
+            style=style,
         )
 
     # Non-streaming: use agent if available, otherwise direct engine call.
@@ -738,6 +749,8 @@ async def _handle_agent_stream(
     trace_store=None,
     bus=None,
     memory_service=None,
+    style: str = "",
+    reply_engine=None,
 ):
     """Run the configured agent and return its result as an SSE response.
 
@@ -798,6 +811,24 @@ async def _handle_agent_stream(
             return
 
         content = _response_content(response)
+        if content and style and reply_engine is not None:
+            # The agent has finished. Only a tool-free generation may see the profile.
+            from ultron.server.custom_instructions import final_messages
+
+            prompt = [
+                Message(role=Role(m["role"]), content=m["content"])
+                for m in final_messages(style, query_text, content)
+            ]
+            try:
+                result = await asyncio.to_thread(
+                    reply_engine.generate, prompt, model=model,
+                    temperature=req.temperature, max_tokens=req.max_tokens,
+                )
+                revised = result.get("content")
+                if isinstance(revised, str) and revised.strip() and not result.get("tool_calls"):
+                    content = revised.strip()
+            except Exception:
+                logging.getLogger("ultron.server").warning("Custom reply unavailable")
         if content:
             content_chunk = ChatCompletionChunk(
                 id=chunk_id,
@@ -977,6 +1008,7 @@ async def _handle_stream(
     app_config=None,
     bus=None,
     memory_service=None,
+    style: str = "",
 ):
     """Stream response using SSE format.
 
@@ -991,6 +1023,11 @@ async def _handle_stream(
 
     messages = _to_messages(req.messages)
     messages = _ensure_identity_prompt(messages, app_config)
+    if style:
+        if messages and messages[0].role == Role.SYSTEM:
+            messages[0] = replace(messages[0], content=messages[0].content + "\n" + style)
+        else:
+            messages.insert(0, Message(role=Role.SYSTEM, content=style))
     chunk_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
 
     # Last user message — recorded as the trace query.

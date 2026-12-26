@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { CustomInstructions } from '../components/CustomInstructions';
 import type React from 'react';
 import { useNavigate } from 'react-router';
 import { ChevronDown, Crosshair, Eye, History, LayoutGrid, Mic, MicOff, Send, Settings2, Square, X } from 'lucide-react';
@@ -1628,7 +1629,7 @@ export function UltronPage() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const typing = (e.target as HTMLElement)?.closest('input, textarea, select, .jv-tools, .jv-toolbtn');
+      const typing = (e.target as HTMLElement)?.closest('input, textarea, select, .jv-tools, .jv-toolbtn, .jv-drawer');
       if (e.code === 'Space' && !typing) {
         e.preventDefault();
         onCore();
@@ -2466,6 +2467,11 @@ export function UltronPage() {
                 <X size={18} />
               </button>
             </div>
+
+            <details>
+              <summary style={{ cursor: 'pointer', marginBottom: 12 }}>Custom instructions</summary>
+              <CustomInstructions base={hub()} />
+            </details>
 
             {adhd !== null && (
               <fieldset>
