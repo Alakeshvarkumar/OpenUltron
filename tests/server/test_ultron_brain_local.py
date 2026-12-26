@@ -133,7 +133,10 @@ def test_chat_stream_streams_local_tokens_when_omniroute_unreachable(
         json: dict[str, Any],
         timeout: Any,
         headers: dict[str, str] | None = None,
+        trust_env: bool | None = None,
     ):
+        if url == f"{b.LOCAL_URL}/api/chat":
+            assert trust_env == b.ollama_trust_env(b.LOCAL_URL)
         seen.append((url, json))
         if url == f"{b.LOCAL_URL}/api/chat":
             yield _FakeStreamResp()
@@ -148,7 +151,7 @@ def test_chat_stream_streams_local_tokens_when_omniroute_unreachable(
     assert seen[1][1]["stream"] is True
     assert seen[1][1]["think"] is False
     assert chunks == ["Hello ", "world!"]
-    assert reply == {"role": "assistant", "content": "Hello world!"}
+    assert reply == {"role": "assistant", "content": "Hello world!", "offline": True}
     assert b._BRAIN["model"] == b.LOCAL_MODEL
 
 
@@ -170,7 +173,10 @@ def test_local_stream_updates_brain_when_stream_ends_without_text(
         json: dict[str, Any],
         timeout: Any,
         headers: dict[str, str] | None = None,
+        trust_env: bool | None = None,
     ):
+        if url == f"{b.LOCAL_URL}/api/chat":
+            assert trust_env == b.ollama_trust_env(b.LOCAL_URL)
         assert url == f"{b.LOCAL_URL}/api/chat"
         yield _EmptyStreamResp()
 
@@ -217,7 +223,10 @@ def test_omniroute_cooldown_skips_repeat_connect_waits_and_clears_on_recovery(
         json: dict[str, Any],
         timeout: Any,
         headers: dict[str, str] | None = None,
+        trust_env: bool | None = None,
     ):
+        if url == f"{b.LOCAL_URL}/api/chat":
+            assert trust_env == b.ollama_trust_env(b.LOCAL_URL)
         seen_urls.append(url)
         if url == f"{b.LOCAL_URL}/api/chat":
             yield _FakeLocalStreamResp()
@@ -231,7 +240,7 @@ def test_omniroute_cooldown_skips_repeat_connect_waits_and_clears_on_recovery(
     # First call hits OmniRoute, fails to connect, arms cooldown, and falls back.
     chunks1, reply1 = _exhaust(b._chat_stream([{"role": "user", "content": "one"}]))
     assert chunks1 == ["Local"]
-    assert reply1 == {"role": "assistant", "content": "Local"}
+    assert reply1 == {"role": "assistant", "content": "Local", "offline": True}
     assert seen_urls == [
         f"{b.OMNIROUTE}/v1/chat/completions",
         f"{b.LOCAL_URL}/api/chat",
@@ -242,7 +251,7 @@ def test_omniroute_cooldown_skips_repeat_connect_waits_and_clears_on_recovery(
     seen_urls.clear()
     chunks2, reply2 = _exhaust(b._chat_stream([{"role": "user", "content": "two"}]))
     assert chunks2 == ["Local"]
-    assert reply2 == {"role": "assistant", "content": "Local"}
+    assert reply2 == {"role": "assistant", "content": "Local", "offline": True}
     assert seen_urls == [f"{b.LOCAL_URL}/api/chat"]
 
     # Simulate cooldown expiration once OmniRoute comes back online:
@@ -267,7 +276,10 @@ def test_omniroute_cooldown_skips_repeat_connect_waits_and_clears_on_recovery(
         json: dict[str, Any],
         timeout: Any,
         headers: dict[str, str] | None = None,
+        trust_env: bool | None = None,
     ):
+        if url == f"{b.LOCAL_URL}/api/chat":
+            assert trust_env == b.ollama_trust_env(b.LOCAL_URL)
         seen_urls.append(json["model"])
         if json["model"] == "some/other-model":
             raise httpx.ConnectError("refused")
@@ -328,7 +340,7 @@ def test_chat_fallback_respects_omniroute_cooldown_and_resets(
     monkeypatch.setattr(b.httpx, "post", fake_post)
 
     assert b._chat([{"role": "user", "content": "one"}], False) == {
-        "role": "assistant",
+        "offline": True,
         "content": "Local non-stream",
     }
     assert seen_urls == [
@@ -339,7 +351,7 @@ def test_chat_fallback_respects_omniroute_cooldown_and_resets(
 
     seen_urls.clear()
     assert b._chat([{"role": "user", "content": "two"}], False) == {
-        "role": "assistant",
+        "offline": True,
         "content": "Local non-stream",
     }
     assert seen_urls == [f"{b.LOCAL_URL}/api/chat"]

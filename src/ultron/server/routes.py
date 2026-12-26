@@ -303,8 +303,13 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
         if request.headers.get("x-ultron-reply-preferences") == "text":
             from ultron.server import custom_instructions, ultron_brain
 
-            ultron_brain._check(request, json_body=True)
-            style = await asyncio.to_thread(custom_instructions.prompt, spoken=False)
+            try:
+                ultron_brain._check(request, json_body=True)
+            except HTTPException:
+                # Keep existing compatible clients working without personal data.
+                pass
+            else:
+                style = await asyncio.to_thread(custom_instructions.prompt, spoken=False)
         if use_server_agent:
             return await _handle_agent_stream(
                 agent,
@@ -824,9 +829,9 @@ async def _handle_agent_stream(
                     reply_engine.generate, prompt, model=model,
                     temperature=req.temperature, max_tokens=req.max_tokens,
                 )
-                revised = result.get("content")
-                if isinstance(revised, str) and revised.strip() and not result.get("tool_calls"):
-                    content = revised.strip()
+                from ultron.server.ultron_brain import _checked_rewrite
+
+                content = _checked_rewrite(content, result)
             except Exception:
                 logging.getLogger("ultron.server").warning("Custom reply unavailable")
         if content:

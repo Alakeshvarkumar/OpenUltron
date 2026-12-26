@@ -128,6 +128,8 @@ def pilot_on(monkeypatch):
     monkeypatch.setattr(pilot_mode, "active", lambda: True)
     monkeypatch.setattr(pilot_mode, "run", fake_run)
     monkeypatch.setattr(ultron_brain, "desktop_control_enabled", lambda: True)
+    # Exercise Pilot dispatch without importing Windows UI Automation on Linux.
+    monkeypatch.setattr(ultron_brain, "_all_tools", lambda: ultron_brain.TOOLS)
     return ran
 
 

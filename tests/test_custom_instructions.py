@@ -204,3 +204,62 @@ def test_bad_rewrite_keeps_citations(client, monkeypatch):
         monkeypatch.setattr(brain, "_chat", Mock(side_effect=[output]))
         original = "Evidence [1]."
         assert brain._personalized_answer("style", QUESTION, original, spoken=False, offline=False) == original
+
+
+def test_desktop_chat_opt_in_and_agent_separation(client, monkeypatch):
+    from types import SimpleNamespace
+
+    from ultron.server import routes
+
+    enable(client)
+    app = FastAPI()
+    app.include_router(routes.router)
+    seen = []
+
+    async def stream(messages, **kwargs):
+        seen.append(messages)
+        yield "Answer."
+
+    engine = SimpleNamespace(stream=stream, generate=Mock(return_value={"content": "Styled."}))
+    app.state.engine = engine
+    monkeypatch.setattr(routes, "_uses_direct_cloud_router", lambda *_: False)
+    monkeypatch.setattr(routes, "_engine_key_for_model", lambda *_: "test")
+    chat = TestClient(app, base_url="http://127.0.0.1")
+    path = "/v1/chat/completions"
+    req = {"messages": MESSAGES, "stream": True, "model": "test"}
+    headers = {"X-Ultron-Reply-Preferences": "text"}
+    assert "Answer." in chat.post(path, json=req).text
+    assert "கற்றல்" not in str(seen[-1])
+    assert "Answer." in chat.post(path, json=req, headers=headers).text
+    assert "Example kudunga" in seen[-1][0].content
+    assert seen[-1][-1].content == QUESTION
+    assert "பேச்சு வழக்கில்" not in seen[-1][0].content
+    assert "Answer." in chat.post(path, json=req, headers={
+        **headers, "Origin": "https://invalid.example",
+    }).text
+    assert "கற்றல்" not in str(seen[-1])
+
+    agent = Mock()
+    agent._tools = ["tool"]
+    agent._model = "test"
+    agent.run.return_value = SimpleNamespace(content="Original.", metadata={})
+    app.state.agent = agent
+    assert "Styled." in chat.post(path, json=req, headers=headers).text
+    assert agent.run.call_args.args == (QUESTION,)
+    assert "கற்றல்" not in str(agent.run.call_args)
+    assert "கற்றல்" in engine.generate.call_args.args[0][0].content
+    assert "tools" not in engine.generate.call_args.kwargs
+
+
+@pytest.mark.parametrize("spoken", [True, False])
+def test_tanglish_and_tamil_languages(client, spoken):
+    prefs = enable(client)
+    channel = prefs["voice" if spoken else "text"]
+    channel["language"] = "tanglish"
+    prefs = client.post(URL, json=prefs).json()
+    prompt = ci.prompt(spoken=spoken)
+    assert "Tanglish, conversational" in prompt
+    assert ("Tamil in Tamil script" if spoken else "Tamil in Latin letters") in prompt
+    prefs["voice" if spoken else "text"]["language"] = "ta"
+    client.post(URL, json=prefs).raise_for_status()
+    assert "Tamil in Tamil script" in ci.prompt(spoken=spoken)

@@ -2549,7 +2549,23 @@ def _valid_arguments(schema: dict, args: Any) -> bool:
     return True
 
 
-def _personalized_answer(style: str, last: str, text: str, *, spoken: bool, offline: bool) -> str:
+def _checked_rewrite(original: str, result: dict) -> str:
+    """Keep the original on malformed output, tool syntax or changed sources."""
+    raw = result.get("content")
+    if not isinstance(raw, str) or result.get("tool_calls") or EVENT_MARK in raw:
+        return original
+    answer = _thought_out(raw).strip()
+    if not answer or _TEXT_CALL_START.search(answer) or _bare_call(answer) or _text_tool_calls(answer):
+        return original
+    for pattern in (r"\[\d+\]", r"https?://[^\s<>]+"):
+        if re.findall(pattern, original) != re.findall(pattern, answer):
+            return original
+    return answer
+
+
+def _personalized_answer(
+    style: str, last: str, text: str, *, spoken: bool, offline: bool
+) -> str:
     """Do not re-enter the agent loop, even if the model emits a tool call."""
     if not style or not text or text == _SUMMARY_UNAVAILABLE:
         return text
@@ -2560,14 +2576,7 @@ def _personalized_answer(style: str, last: str, text: str, *, spoken: bool, offl
     messages = custom_instructions.final_messages(style, last, text)
     try:
         result = _offline_answer(messages) if offline else _chat(messages, tools=False, voice=spoken)
-        answer = _thought_out(result.get("content") or "").strip()
-        if (
-            not answer or result.get("tool_calls") or _TEXT_CALL_START.search(answer)
-            or _bare_call(answer) or _text_tool_calls(answer) or EVENT_MARK in answer
-            or ("[" in text and re.findall(r"\[\d+\]", text) != re.findall(r"\[\d+\]", answer))
-        ):
-            return text
-        return answer
+        return _checked_rewrite(text, result)
     except Exception as exc:
         logger.warning("Custom reply unavailable (%s)", type(exc).__name__)
         return text
