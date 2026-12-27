@@ -45,6 +45,9 @@ export function cleanReply(text: string, creator = ''): string {
 
 export function speechText(text: string) {
   return mapReply(splitSources(text).body, s => s, plainFormula).join('')
+    // Tamil voices can drop the entire Latin stem in e.g. internet-ல.
+    .replace(/([a-zA-Z0-9])[-‐‑–—]ம்(?![\u0b80-\u0bff])/gu, '$1 உம்')
+    .replace(/([a-zA-Z0-9])[-‐‑–—](?=[\u0b80-\u0bff])/gu, '$1 ')
     .replace(/\s*\[\d+(?:\s*,\s*\d+)*\](?:\(https?:\/\/[^)]*\))?/gi, '')
     .replace(/\[([^\]]+)\]\(https?:\/\/[^)]*\)/gi, '$1')
     .replace(/\s*\(https?:\/\/[^)\s]+\)/gi, '')
@@ -63,7 +66,13 @@ export function replyParts(text: string) {
   text = speechText(text);
   const tamil = /[\u0b80-\u0bff]/.test(text);
   const parts: { text: string; tamil: boolean }[] = [];
-  for (let sentence of text.trim().split(/(?<=[.!?…।])\s+/u)) {
+  const sentences = text.trim().split(/(?<=[.!?…।])\s+/u);
+  // Let the first clip play while the rest of a long sentence renders.
+  if (sentences[0].length > 150) {
+    const first = /^(.{40,108}?[,;:])\s+(.{35,})$/u.exec(sentences[0]);
+    if (first) sentences.splice(0, 1, first[1], first[2]);
+  }
+  for (let sentence of sentences) {
     // The speech API accepts 1,500 characters per request.
     while (sentence.length > 1500) {
       const space = sentence.lastIndexOf(' ', 1500);

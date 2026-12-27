@@ -149,6 +149,9 @@ def recognize(
     if not 0 < len(audio) <= SR * 35 or audio.ndim != 1:
         raise ValueError("Invalid voice clip")
     terms = vocabulary(extra)
+    if language == "ta":
+        # Give mixed speech both scripts without displacing the user's vocabulary.
+        terms = list(dict.fromkeys([*terms, "தமிழ்", "தங்கிலிஷ்", "Gmail", "Wi-Fi", "Bluetooth"]))[:25]
     notice = ""
     if online:
         key = os.getenv("SARVAM_API_KEY", "").strip()

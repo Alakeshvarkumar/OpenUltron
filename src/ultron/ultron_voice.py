@@ -13,6 +13,7 @@ import json
 import os
 import re
 import threading
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -37,6 +38,19 @@ TAMIL_VOICE = os.environ.get("ULTRON_TAMIL_VOICE", _TAMIL["tts_voice"])
 _TAMIL_SCRIPT = re.compile(_TAMIL["script"])
 _TANGLISH = _TAMIL["pronunciation"]
 _LATIN_WORD = re.compile(r"\b[A-Za-z]+\b")
+_SPEECH_TOKEN = re.compile(
+    r"https?://\S+|[\w.+-]+@[\w.-]+|\b(?:[\w-]+\.)+[A-Za-z]{2,}\b|\b[A-Za-z]+\b",
+    re.I,
+)
+
+# Only fixed, public phrases can enter the audio cache. Never retain user content.
+HELLO_TA = "வணக்கம்! என்ன உதவி வேணும்?"
+WELL_TA = "நல்லா இருக்கேன், நீங்க எப்படி இருக்கீங்க?"
+THANKS_TA = "சந்தோஷம்! வேற ஏதாவது உதவி வேணுமா?"
+_FIXED_LINES = frozenset(
+    part for line in (HELLO_TA, WELL_TA, THANKS_TA)
+    for part in (line, *re.split(r"(?<=[.!?])\s+", line))
+)
 
 
 def is_tamil(text: str) -> bool:
@@ -50,7 +64,17 @@ def is_tamil(text: str) -> bool:
 
 def tamil_pronunciation(text: str) -> str:
     """Pronounce known romanized words without changing names or English text."""
-    return _LATIN_WORD.sub(lambda m: _TANGLISH.get(m[0].lower(), m[0]), text)
+    return _SPEECH_TOKEN.sub(lambda m: _TANGLISH.get(m[0].lower(), m[0]), text)
+
+
+def tamil_speech(text: str) -> str:
+    """Keep Latin stems audible when a Tamil suffix follows a hyphen."""
+    text = re.sub(
+        r"(?<=[A-Za-z0-9])[-‐‑–—](ம்(?![\u0b80-\u0bff])|(?=[\u0b80-\u0bff]))",
+        lambda match: " உம்" if match[1] else " ",
+        text,
+    )
+    return tamil_pronunciation(text)
 
 
 def is_hindi(text: str) -> bool:
@@ -112,7 +136,7 @@ def offline(text: str, *, tamil: bool = False) -> tuple[np.ndarray, int]:
 
     lang = "ta" if tamil or is_tamil(text) else "hi" if is_hindi(text) else "en"
     if lang == "ta":
-        text = tamil_pronunciation(text)
+        text = tamil_speech(text)
     result = subprocess.run(
         [sys.executable, "-m", "ultron.offline_voice", lang],
         input=text.encode("utf-8"),
@@ -126,29 +150,37 @@ def offline(text: str, *, tamil: bool = False) -> tuple[np.ndarray, int]:
 
 def synth(text: str, voice: str | None = None, *, tamil: bool = False) -> tuple[np.ndarray, int]:
     """Text -> (mono float32 audio with the Ultron effect, sample rate). Needs internet (Edge TTS)."""
-    import edge_tts
-    import soundfile as sf
-
     if tamil or is_tamil(text):
         voice = TAMIL_VOICE
-        text = tamil_pronunciation(text)
+        text = tamil_speech(text)
     elif is_hindi(text):
         voice = HINDI_VOICE
 
+    render = _fixed_audio if text in _FIXED_LINES else _edge_audio
+    data, sr = render(text, voice or VOICE, RATE, PITCH)
+    return fx(data, sr), sr
+
+
+def _edge_audio(text: str, voice: str, rate: str, pitch: str) -> tuple[np.ndarray, int]:
+    import edge_tts
+    import soundfile as sf
+
     async def grab() -> bytes:
-        buf = b""
+        buf = bytearray()
         async for chunk in edge_tts.Communicate(
             text,
-            voice or VOICE,
-            rate=RATE,
-            pitch=PITCH,
+            voice,
+            rate=rate,
+            pitch=pitch,
         ).stream():
             if chunk["type"] == "audio":
-                buf += chunk["data"]
-        return buf
+                buf.extend(chunk["data"])
+        return bytes(buf)
 
-    data, sr = sf.read(io.BytesIO(asyncio.run(grab())), dtype="float32")
-    return fx(data, sr), sr
+    return sf.read(io.BytesIO(asyncio.run(grab())), dtype="float32")
+
+
+_fixed_audio = lru_cache(maxsize=12)(_edge_audio)
 
 
 def wav_bytes(

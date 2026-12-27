@@ -36,6 +36,7 @@ class Recognition(unittest.TestCase):
         self.assertEqual(req["data"]["language_code"], "ta-IN")
         self.assertEqual(req["data"]["mode"], "codemix")
         self.assertIn("Madurai", json.loads(req["data"]["keyterms"]))
+        self.assertIn("தமிழ்", json.loads(req["data"]["keyterms"]))
         self.assertTrue(req["files"]["file"][1].startswith(b"RIFF"))
 
     def test_local_default_and_fallback(self):
@@ -166,6 +167,26 @@ class VoiceRoutes(unittest.TestCase):
                 self.assertIsNone(spoken_intent.small_talk(text))
         self.ask("What is the Saptiya app?")
         self.chat.assert_called_once()
+
+    def test_local_greetings_only_for_whole_phrases_without_preferences(self):
+        with patch.dict(os.environ, ULTRON_REPLY_LANGUAGE=""):
+            for question in ("Vanakkam!", "Neenga epdi irukkinga?", "நன்றி"):
+                self.assertTrue(self.ask(question))
+            self.chat.assert_not_called()
+            self.tools.assert_not_called()
+            for question in ("Open Vanakkam", "Translate nandri", "Nandri, send my email"):
+                self.assertIsNone(spoken_intent.small_talk(question, quick_greetings=True))
+            with patch.object(brain.custom_instructions, "prompt", return_value="Custom"):
+                self.ask("Vanakkam!")
+                self.assertTrue(self.chat.called)
+
+    def test_first_clip_is_shorter_without_losing_text(self):
+        start = "When the background process finishes its work,"
+        body = start + " additional words" * 10 + " தெரியும்."
+        parts = spoken_intent.speech_parts(body)
+        self.assertEqual(parts[0], start)
+        self.assertEqual(" ".join(parts), body)
+        self.assertEqual(spoken_intent.speech_parts("Total 1,234.56."), ["Total 1,234.56."])
 
     def test_laptop_mixed_commands(self):
         for phrase in (

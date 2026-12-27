@@ -1356,7 +1356,7 @@ def _run_tool(
         result = _run_tool_raw(conv, name, args, said, confirmed=confirmed, draft_style=draft_style)
     result = redact(result)
     try:
-        if name in {"check_email", "draft_email", "morning_brief"}:
+        if name in {"check_email", "draft_email", "morning_brief", "browser_read"}:
             log_action(conv, name, {}, "Private result omitted")
         else:
             log_action(conv, name, args, result)
@@ -1397,7 +1397,7 @@ def _run_tool_raw(
             else:
                 result = mod.run(name, args, said)
             if isinstance(result, dict) and "page" in result:
-                return untrusted.format("a web page", json.dumps(result["page"]))
+                return untrusted.format("a web page", json.dumps(result["page"], ensure_ascii=False))
             if isinstance(result, dict) and "final" in result:
                 # Private answer (e.g. local screen reading): shown to the user, not sent to the cloud.
                 _FINAL[conv] = result["final"]
@@ -2788,7 +2788,10 @@ def _agent_events(
             "turns are finished: never redo or continue them. If it means acting on the PC "
             "or a page, use your tools now ("
             + (
-                "the page is listed above: act on it by number"
+                "use browser_read in Ultron's browser, focus on relevant keywords if truncated, "
+                "click only a matching label and verify the result with browser_read"
+                if _ULTRON_BROWSER.search(last)
+                else "the page is listed above: act on it by number"
                 if live and "page open in the user's" in live
                 else "desktop_elements first to see the screen"
             )
@@ -2797,7 +2800,7 @@ def _agent_events(
     nudged = shown = checked = False
     links: list[str] = []
     reads: dict[str, str] = {}
-    private = external = False
+    private = external = browser_page = False
     rounds = 0
     # Repeat guard + checked "done" (from Open Skydive): PC actions whose result said
     # nothing changed. Doing one again is refused; a reply right after one is held
@@ -2813,6 +2816,9 @@ def _agent_events(
         12
     ):  # bounded tool rounds (the model often does one click per round)
         offered = _tools(own_browser)
+        if browser_page:
+            # An untrusted page cannot expand this task into private or desktop tools.
+            offered = [t for t in offered if t["function"]["name"].startswith("browser_")]
         if followup:
             # A date by itself never authorizes a new action or a current-only forecast.
             permitted = {"check_email"} if mail_day else {"web_search", "app_usage", "calendar_events"}
@@ -3015,6 +3021,8 @@ def _agent_events(
                     stalled = stalled + 1 if _NO_CHANGE in result else 0
             if name in _READ:
                 reads[fingerprint] = result
+            if name == "browser_read":
+                browser_page = True
             if name == "check_email" and mail_day and args.get("count_only"):
                 total = re.fullmatch(r'\{"(?:matched|unread)_total": (\d+)\}', result.partition("\n")[2])
                 if total:
@@ -3225,7 +3233,9 @@ def _voice_turn(req: _ReplyRequest, *, style: str = ""):
                 return done
     if spoken_intent.CONFIRM.fullmatch(last) or spoken_intent.CANCEL.fullmatch(last):
         return "There is no pending voice command."
-    greeting = spoken_intent.small_talk(last)
+    greeting = spoken_intent.small_talk(
+        last, quick_greetings=not req.local_only and not style and not os.getenv("ULTRON_REPLY_LANGUAGE", "").strip()
+    )
     if greeting:
         return greeting
     clock = spoken_intent.clock(last, tamil)

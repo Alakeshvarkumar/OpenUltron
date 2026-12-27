@@ -8,9 +8,18 @@
     "pannava", "pannidu", "panniten", "pannitten", "pannu", "pannunga",
     "pannuren", "panunga", "pesalama", "pesunga", "puriyudhu", "saptingala",
     "saptiya", "sollu", "sollunga", "solluren", "solunga", "theriyuma",
-    "vanakam", "vanakkam", "venuma"
+    "vanakam", "vanakkam", "venuma", "eppadi", "epdi", "pannalaam", "aagudhu",
+    "aaguthu", "pannuthu", "pannudhu", "irukkingala", "pannuveenga", "sollungalen"
   ],
   "pronunciation": {
+    "aagudhu": "ஆகுது", "aaguthu": "ஆகுது", "aagum": "ஆகும்",
+    "aagala": "ஆகல", "aaguma": "ஆகுமா", "aagiduchu": "ஆகிடுச்சு",
+    "pannudhu": "பண்ணுது", "pannuthu": "பண்ணுது", "pannalaam": "பண்ணலாம்",
+    "pannuveenga": "பண்ணுவீங்க", "pannuradhu": "பண்ணுறது", "pannitu": "பண்ணிட்டு",
+    "seekiram": "சீக்கிரம்", "seekkiram": "சீக்கிரம்", "sollungalen": "சொல்லுங்களேன்",
+    "irukkingala": "இருக்கீங்களா", "irukeengala": "இருக்கீங்களா",
+    "neththu": "நேத்து", "netru": "நேற்று", "innikki": "இன்னிக்கு",
+    "ethana": "எத்தனை", "ethanai": "எத்தனை", "ethuna": "எத்தனை",
     "evlo": "எவ்வளவு", "evalo": "எவ்வளவு", "evvalo": "எவ்வளவு",
     "evvalavu": "எவ்வளவு", "varum": "வரும்", "niram": "நிறம்",
     "puriyum": "புரியும்", "urudhi": "உறுதி", "sei": "செய்",

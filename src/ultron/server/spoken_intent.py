@@ -41,6 +41,16 @@ def speech_body(text: str) -> str:
     return re.sub(r"\s*\[\d+(?:\s*,\s*\d+)*\](?:\(https?://[^)]*\))?", "", text).strip()
 
 
+def speech_parts(body: str) -> list[str]:
+    """Start a long answer at a clause boundary while the next clip renders."""
+    parts = re.split(r"(?<=[.!?…।])\s+", body)
+    if len(parts[0]) > 150:
+        first = re.match(r"^(.{40,108}?[,;:])\s+(.{35,})$", parts[0])
+        if first:
+            parts[:1] = first.groups()
+    return parts
+
+
 def spoken_text(text: str, *, rich_math: bool = False) -> str:
     """Keep TeX intact for the HUD. Plain voice clients still need a text fallback."""
     def plain_math(match: re.Match) -> str:
@@ -126,13 +136,21 @@ _MEAL_CHECK = re.compile(
 )
 
 
-def small_talk(text: str) -> str | None:
+def small_talk(text: str, *, quick_greetings: bool = False) -> str | None:
     """Answer everyday Tamil greetings locally, including romanized spellings."""
-    from ultron.ultron_voice import tamil_pronunciation
+    from ultron.ultron_voice import HELLO_TA, THANKS_TA, WELL_TA, tamil_pronunciation
 
     line = tamil_pronunciation(_request(text))
     if _MEAL_CHECK.fullmatch(line):
         return "எனக்குப் பசிக்காது, ஆனா கேட்டதுக்கு நன்றி! நீங்க சாப்பிட்டீங்களா?"
+    if quick_greetings:
+        line = line.rstrip(" ?!.,")
+        if line == "வணக்கம்":
+            return HELLO_TA
+        if line == "நன்றி":
+            return THANKS_TA
+        if re.fullmatch(r"(?:(?:நீங்க|நீங்கள்|நீ) )?(?:எப்படி|எப்டி) இருக்க(?:ீங்க|ீங்கள்|ிறீர்கள்|ியா)", line):
+            return WELL_TA
     return None
 
 

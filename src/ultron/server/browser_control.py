@@ -64,15 +64,20 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "browser_read",
-            "description": "Read the current page in Ultron's browser: title, URL, visible text and the clickable buttons/links.",
-            "parameters": {"type": "object", "properties": {}},
+            "description": (
+                "Read visible text, headings and controls in Ultron's browser. On long pages "
+                "use focus to find relevant passages and links. Read again after navigation."
+            ),
+            "parameters": {"type": "object", "properties": {
+                "focus": {"type": "string", "description": "Optional keywords or heading to locate on this page."},
+            }},
         },
     },
     {
         "type": "function",
         "function": {
             "name": "browser_click",
-            "description": "Click a button or link on the current page by its visible text.",
+            "description": "Click one visible control by its exact label from browser_read. Never guess a partial label.",
             "parameters": {
                 "type": "object",
                 "properties": {"text": {"type": "string"}},
@@ -310,17 +315,67 @@ def _named_by_user(host: str, said: str) -> bool:
 
 
 def _locate(page: Any, text: str) -> Any:
-    pat = re.compile(re.escape(text), re.I)
-    for loc in (
-        page.get_by_role("button", name=pat),
-        page.get_by_role("link", name=pat),
-        page.get_by_role("menuitem", name=pat),
-        page.get_by_role("tab", name=pat),
-        page.get_by_text(pat),
-    ):
-        if loc.count():
-            return loc.first
-    return None
+    """Match the accessible name, not a substring such as 'account' in 'delete account'."""
+    pat = re.compile(r"^" + r"\s+".join(map(re.escape, text.split())) + r"$", re.I)
+    loc = page.get_by_role("button", name=pat)
+    for role in ("link", "menuitem", "tab"):
+        loc = loc.or_(page.get_by_role(role, name=pat))
+    return [control for control in loc.element_handles() if control.is_visible()]
+
+
+def _passages(text: str, focus: str) -> str:
+    """Return bounded excerpts in reading order, merging nearby hits."""
+    if not focus or len(text) <= 3000:
+        return text[:3000]
+    terms = list(dict.fromkeys(w for w in focus.split() if len(w) > 1))[:8]
+    hits = []
+    for term in dict.fromkeys([focus, *terms]):
+        for match in re.finditer(re.escape(term), text, re.I):
+            i = match.start()
+            nearby = text[max(0, i - 160):i + 240].casefold()
+            score = sum(w.casefold() in nearby for w in terms) + (term == focus)
+            hits.append((-score, i))
+            if len(hits) >= 200:
+                break
+        if len(hits) >= 200:
+            break
+    centers: list[int] = []
+    for _, i in sorted(hits):
+        if all(abs(i - j) >= 500 for j in centers):
+            centers.append(i)
+            if len(centers) == 5:
+                break
+    return "\n…\n".join(text[max(0, i - 160):i + 340] for i in sorted(centers)) or text[:3000]
+
+
+def _read_page(page: Any, focus: str) -> dict[str, Any]:
+    text = page.inner_text("body", timeout=10000)
+    text = re.sub(r"\s+", " ", text)[:300_000]
+    # Do not collect form values, URL targets or attributes containing credentials.
+    items = page.eval_on_selector_all(
+        "h1,h2,h3,[role=heading],a[href],button,[role=button],[role=link],"
+        "[role=menuitem],[role=tab],input[type=submit]",
+        """els => els.slice(0, 2500).filter(e =>
+            e.getClientRects().length && getComputedStyle(e).visibility === 'visible' &&
+            !e.closest('[hidden],[aria-hidden=true],[inert]') && !e.disabled
+        ).map(e => [
+            e.matches('h1,h2,h3,[role=heading]'),
+            (e.getAttribute('aria-label') || e.innerText ||
+             (e.matches('input[type=submit]') ? e.value : '') || e.querySelector('img')?.alt || '')
+            .replace(/\\s+/g, ' ').trim().slice(0, 101)
+        ])""",
+    )
+    terms = focus.casefold().split()[:8]
+
+    def labels(heading: bool, limit: int) -> list[str]:
+        names = dict.fromkeys(s for h, s in items if h == heading and 0 < len(s) <= 100)
+        return sorted(names, key=lambda s: -sum(t in s.casefold() for t in terms))[:limit]
+
+    return {
+        "title": page.title()[:200], "url": page.url.split("#")[0].split("?")[0][:500],
+        "text": _passages(text, focus), "truncated": len(text) > 3000,
+        "headings": labels(True, 12), "clickable": labels(False, 40),
+    }
 
 
 # -- tools ------------------------------------------------------------------------
@@ -342,28 +397,8 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         return execute("browser_goto", {"url": url})
 
     if name == "browser_read":
-
-        def read(w: _Worker) -> dict[str, Any]:
-            page = w._page()
-            text = (
-                page.inner_text("body", timeout=10000)
-                if page.url != "about:blank"
-                else ""
-            )
-            clickable = page.eval_on_selector_all(
-                "a, button, [role=button], input[type=submit]",
-                "els => els.filter(e => e.offsetParent !== null)"
-                ".map(e => (e.innerText || e.value || e.getAttribute('aria-label') || '').trim())"
-                ".filter(t => t && t.length < 60).slice(0, 40)",
-            )
-            return {
-                "title": page.title(),
-                "url": page.url,
-                "text": re.sub(r"\s+", " ", text)[:3000],
-                "clickable": list(dict.fromkeys(clickable)),
-            }
-
-        return {"page": _w().call(read)}
+        focus = " ".join(str(args.get("focus", "")).split())[:120]
+        return {"page": _w().call(lambda w: _read_page(w._page(), focus))}
 
     if name == "browser_click":
         target = str(args.get("text", "")).strip()[:100]
@@ -452,10 +487,16 @@ def execute(action: str, args: dict[str, Any]) -> str:
 
         def click(w: _Worker) -> str:
             page = w._page()
-            loc = _locate(page, args["text"])
-            if loc is None:
-                return f"I couldn't find “{args['text']}” on this page."
-            loc.click(timeout=10000)
+            matches = _locate(page, args["text"])
+            if not matches:
+                return f"No exact match for “{args['text']}”. Read the page again for its current labels."
+            if len(matches) > 1:
+                return f"Multiple controls match “{args['text']}”. Ask which one the user means."
+            control = matches[0]
+            visible = control.evaluate("e => e.matches('input[type=submit]') ? e.value : e.innerText")
+            if _RISKY_CLICK.search(visible or "") and not _RISKY_CLICK.search(args["text"]):
+                return "The visible action differs from the label. Please click it yourself."
+            control.click(timeout=10000)
             page.wait_for_load_state("domcontentloaded", timeout=15000)
             return f"Clicked “{args['text']}”. Now on: {page.title()}."
 

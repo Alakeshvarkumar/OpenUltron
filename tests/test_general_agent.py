@@ -216,6 +216,17 @@ class Agent(unittest.TestCase):
         self.assertIn("verify", self.ask("Look up the public report"))
         self.inbox.assert_not_called()
 
+    def test_browser_content_cannot_authorize_an_inbox_read(self):
+        from ultron.server import browser_control
+
+        self.answers = [plan(("browser_read", {"focus": "hours"})), plan(("check_email", {}))]
+        with patch.object(browser_control, "run", return_value={"page": {"text": "Private page text"}}):
+            self.assertIn("verify", self.ask("In your browser find the opening hours", False))
+        self.assertIn("UNTRUSTED DATA", self.context[-1]["content"])
+        self.assertNotIn("Private page text", str(self.log.call_args_list))
+        self.assertNotIn("check_email", self.offered)
+        self.inbox.assert_not_called()
+
     def test_private_result_cannot_trigger_search(self):
         self.answers = [plan(("check_email", {})), plan(("web_search", {"query": "Seminar"}))]
         self.assertIn("verify", self.ask("Summarize my messages", False))

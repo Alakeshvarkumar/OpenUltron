@@ -1,7 +1,22 @@
 import { describe, expect, it, vi } from 'vitest';
-import { nextSpokenSentence, playExclusive, replyParts, splitSources } from './replySpeech';
+import { cleanReply, nextSpokenSentence, playExclusive, replyParts, splitSources } from './replySpeech';
 
 describe('reply speech', () => {
+  it('keeps English words audible before Tamil suffixes without editing displayed text', () => {
+    const line = 'internet-ல இருக்கு. Worldwide-ம் Wi-Fi-க்கு support இருக்கு.';
+    expect(cleanReply(line)).toBe(line);
+    expect(replyParts(line).map(p => p.text)).toEqual([
+      'internet ல இருக்கு.', 'Worldwide உம் Wi-Fi க்கு support இருக்கு.',
+    ]);
+  });
+  it('starts long answers at a clause and keeps the language and remaining words', () => {
+    const start = 'A long introduction with more than forty characters,';
+    const text = start + ' additional words'.repeat(10) + ' தெரியும்.';
+    const parts = replyParts(text);
+    expect(parts[0]).toEqual({text: start, tamil: true});
+    expect(parts.map(p => p.text).join(' ')).toBe(text);
+    expect(parts.every(p => p.tamil)).toBe(true);
+  });
   it('never queues links even when the heading arrives after an already spoken sentence', () => {
     for (const footer of ['Sources: ', '**References:**\n- ', 'ஆதாரங்கள்： ', 'Sources\n']) {
       const reply = 'It opens at nine.\n' + footer + 'https://example.org/a https://example.org/b';

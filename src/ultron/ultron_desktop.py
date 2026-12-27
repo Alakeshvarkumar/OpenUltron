@@ -697,13 +697,13 @@ class Brain:
             full = full or "Sorry sir, I can't reach my brain right now."
         if gen == self.mouth.gen:
             from ultron import ultron_voice
-            from ultron.server.spoken_intent import speech_body
+            from ultron.server.spoken_intent import speech_body, speech_parts
 
             # The spoken endpoint returns a complete answer. Network chunks need
             # not line up with sentences or the first Tamil word.
             body = speech_body(full)
             tamil = ultron_voice.is_tamil(body)
-            for part in re.split(r"(?<=[.!?…।])\s+", body):
+            for part in speech_parts(body):
                 self.mouth.say(_persona(part), tamil=tamil, gen=gen)
         # History goes back to the cloud, so it keeps "my creator" (no name).
         self.history.append({"role": "assistant", "content": full.strip()})
