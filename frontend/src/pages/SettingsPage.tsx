@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { CustomInstructions } from '../components/CustomInstructions';
+import { ChatMemory } from '../components/ChatMemory';
 import {
   Palette,
   Globe,
@@ -716,6 +717,10 @@ export function SettingsPage() {
 
           <Section title="Custom instructions">
             <CustomInstructions />
+          </Section>
+
+          <Section title="Ultron long-term memory">
+            <ChatMemory />
           </Section>
 
           {/* Memory */}

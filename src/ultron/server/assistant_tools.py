@@ -41,7 +41,7 @@ from ultron import languages
 from ultron.core.paths import get_config_dir
 from ultron.core.utils import open_path
 from ultron.first_run import DEFAULT_LOCAL_MODEL, ollama_host, ollama_trust_env, vision_model
-from ultron.server.ultron_safety import _lock, db, looks_secret
+from ultron.server.ultron_safety import _lock, db
 
 logger = logging.getLogger(__name__)
 # httpx logs every request URL at INFO; Telegram URLs contain the bot token.
@@ -631,7 +631,9 @@ def _clipboard() -> str:
 def run(name: str, args: dict[str, Any], said: str, *, confirmed: bool = False) -> Any:
     # Only the server's pending-action handler supplies confirmed, never model arguments.
     if name == "remember":
-        fact = re.sub(r"\s+", " ", str(args.get("fact", ""))).strip()[:300]
+        from ultron.server import smart_memory
+
+        fact = str(args.get("fact", "")).strip()
         if not confirmed and not _asked(
             said,
             rf"\b({languages.phrases('remember')})\b",
@@ -639,27 +641,29 @@ def run(name: str, args: dict[str, Any], said: str, *, confirmed: bool = False) 
             return "Only save memories when the user explicitly asks you to remember something."
         if not fact:
             return "Nothing to remember."
-        if looks_secret(fact):
+        if not smart_memory.safe(fact):
             return "I don't store passwords, codes or keys. Keep those in a password manager."
-        with _lock, db() as con:
-            con.execute(
-                "INSERT OR IGNORE INTO memory (fact, ts) VALUES (?,?)",
-                (fact, time.time()),
-            )
-            con.execute(
-                "DELETE FROM memory WHERE id <= (SELECT MAX(id) - 200 FROM memory)"
-            )
-        return f"Remembered: {fact}"
+        proposal = smart_memory.propose(smart_memory.Command("save", fact), [], False, 0)
+        if isinstance(proposal, smart_memory.Result):
+            return proposal.text
+        if proposal.old:
+            return "That topic already has a saved fact. Review the change on this PC."
+        notice, _ = smart_memory.commit(proposal)
+        return f"Remembered: {fact}" if notice.status == "saved" else notice.text
 
     if name == "forget":
+        from ultron.server import smart_memory
+
         words = str(args.get("fact", "")).strip()
         if not words or not (confirmed or _asked(said, rf"\b({languages.phrases('forget')})\b")):
             return "Only forget things when the user asks."
-        with _lock, db() as con:
-            n = con.execute(
-                "DELETE FROM memory WHERE instr(lower(fact), lower(?)) > 0", (words,)
-            ).rowcount
-        return f"Forgot {n} thing(s)." if n else "I had nothing like that saved."
+        proposal = smart_memory.propose(smart_memory.Command("forget", words), [], False, 0)
+        if isinstance(proposal, smart_memory.Result):
+            return proposal.text
+        if proposal.old.indexed or smart_memory.identity(proposal.old.text) != smart_memory.identity(words):
+            return "Please specify the exact saved fact to forget."
+        notice, _ = smart_memory.commit(proposal)
+        return notice.text
 
     if name == "recall":
         return {"remembered": memory_facts(200)}

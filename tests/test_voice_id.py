@@ -328,6 +328,7 @@ def test_desktop_drops_a_heard_command_that_is_not_the_owners(monkeypatch):
     asked = threading.Event()
     app = SimpleNamespace(
         s={"pause_s": -1},  # stop listening after one quiet chunk
+        hud_listening=False,
         set_state=lambda _state: None,
         mouth=SimpleNamespace(echo=lambda _t: False, say=lambda _t: None),
         brain=SimpleNamespace(ask=lambda _t: asked.set()),

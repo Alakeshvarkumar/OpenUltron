@@ -10,7 +10,15 @@ from playwright.sync_api import expect, sync_playwright
 from ultron.server import ultron_brain
 
 
-def test_settings_round_trip():
+def test_settings_round_trip(monkeypatch, tmp_path):
+    from ultron.server import ultron_safety
+
+    monkeypatch.setattr(ultron_safety, "DB_PATH", tmp_path / "ultron.db")
+    monkeypatch.setattr(ultron_brain, "_DRAFTS", {})
+    monkeypatch.setattr(ultron_brain, "_tools_off", set)
+    monkeypatch.setattr(ultron_brain, "_chat", lambda *_a, **_kw: {"content": "Unexpected model use"})
+    monkeypatch.setattr(ultron_brain, "_chat_stream", lambda *_a, **_kw: iter(()))
+    monkeypatch.setattr(ultron_brain.custom_instructions, "get_config_dir", lambda: tmp_path)
     static = Path(__file__).resolve().parents[1] / "src/ultron/server/static"
     assert (static / "index.html").is_file()
     base = "http://127.0.0.1:5173"
@@ -23,9 +31,13 @@ def test_settings_round_trip():
         path = urlparse(req.url).path
         if not req.url.startswith(base + "/"):
             route.abort()
-        elif path == "/v1/ultron/custom-instructions":
+        elif path == "/v1/ultron/reply/stream":
+            response = client.post(path, content=req.post_data_buffer,
+                                   headers={"Origin": base, "Content-Type": "application/json"})
+            route.fulfill(status=response.status_code, body=response.content, content_type="text/plain")
+        elif path in ("/v1/ultron/custom-instructions", "/v1/ultron/memory"):
             response = client.request(
-                req.method, path, content=req.post_data_buffer,
+                req.method, req.url, content=req.post_data_buffer,
                 headers={"Origin": base, "Content-Type": "application/json"},
             )
             route.fulfill(status=response.status_code, json=response.json())
@@ -57,11 +69,46 @@ def test_settings_round_trip():
         editor.get_by_label("Text response preferences").fill("Example kudunga")
         editor.get_by_role("button", name="Save changes").click()
         expect(editor.get_by_role("status")).to_have_text("Saved")
+        memory = page.locator(".chat-memory")
+        memory.get_by_role("checkbox").click()
+        expect(memory.get_by_role("checkbox")).to_be_checked()
+        expect(memory.get_by_role("status")).to_contain_text("Saved")
+        memory.get_by_label("New saved fact").fill("Kestrel project color is blue")
+        memory.get_by_role("button", name="Add fact").click()
+        expect(memory.locator("article")).to_contain_text("Kestrel")
 
         page.goto(base + "/ultron")
         support = page.get_by_role("dialog", name="Support Ultron")
         support.get_by_role("button", name="Close", exact=True).click()
+        message = page.locator("#jv-input")
+        for question, expected in [
+            ("Remember my city is Chennai", "confirm action"),
+            ("confirm action", "Memory saved."),
+            ("Forget my city", "Forget “my city is Chennai”"),
+            ("confirm action", "Memory removed."),
+        ]:
+            message.fill(question)
+            message.press("Enter")
+            if question == "confirm action":
+                expect(page.locator(".jv-memory-notice")).to_have_text(expected)
+            else:
+                expect(page.get_by_text(expected, exact=False).first).to_be_visible()
         page.get_by_role("button", name="Settings", exact=True).click()
+        page.locator("summary").filter(has_text="Long-term memory").click()
+        expect(memory.get_by_role("checkbox")).to_be_checked()
+        memory.get_by_role("button", name="Edit", exact=True).click()
+        memory.get_by_label("Edit memory").fill("Kestrel project color is teal")
+        memory.get_by_role("button", name="Save memory").click()
+        expect(memory.locator("article")).to_contain_text("teal")
+        memory.get_by_label("Search memories").fill("blue")
+        memory.get_by_role("button", name="Search", exact=True).click()
+        expect(memory.locator("article")).to_have_count(0)
+        memory.get_by_label("Search memories").fill("teal")
+        memory.get_by_role("button", name="Search", exact=True).click()
+        memory.get_by_role("button", name="Delete", exact=True).click()
+        memory.get_by_role("button", name="Confirm delete").click()
+        expect(memory.locator("article")).to_have_count(0)
+        page.locator("summary").filter(has_text="Long-term memory").click()
         page.locator("summary").filter(has_text="Custom instructions").click()
         expect(editor.get_by_label("About you")).to_have_value("தமிழ்")
         expect(editor.get_by_label("Voice language")).to_have_value("ta")

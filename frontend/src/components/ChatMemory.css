@@ -1,0 +1,46 @@
+.chat-memory {
+  --cm-line: var(--line, var(--color-border, #8596a6));
+  --cm-accent: var(--acc, var(--color-accent, #147b81));
+  color: var(--text, var(--color-text, inherit));
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.chat-memory fieldset, .chat-memory label, .chat-memory article, .chat-memory .cm-confirm {
+  display: grid;
+  gap: 9px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.chat-memory p, .chat-memory small, .chat-memory [role=status] {
+  margin: 0;
+  font-size: 13px;
+  opacity: .85;
+}
+.chat-memory .cm-row, .chat-memory .cm-switch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.chat-memory .cm-switch { font-weight: 600; }
+.chat-memory input[type=checkbox] { accent-color: var(--cm-accent); width: 18px; height: 18px; }
+.chat-memory textarea, .chat-memory input[type=search], .chat-memory button {
+  background: var(--color-surface, transparent);
+  color: inherit;
+  font: inherit;
+  padding: 7px 10px;
+  border: 1px solid var(--cm-line);
+  border-radius: 8px;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.chat-memory textarea { width: 100%; resize: vertical; }
+.chat-memory input[type=search] { flex: 1; }
+.chat-memory button { cursor: pointer; border-color: var(--cm-accent); }
+.chat-memory button:disabled { opacity: .5; cursor: default; }
+.chat-memory .cm-list { max-height: 340px; overflow: auto; }
+.chat-memory article { padding: 12px 0; border-top: 1px solid var(--cm-line); }
+.chat-memory .cm-confirm { padding: 12px; border: 1px solid var(--cm-accent); border-radius: 8px; }

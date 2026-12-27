@@ -25,7 +25,9 @@ def test_reply_stream_looks_first_then_brain_sees_the_view(monkeypatch):
     seen = {}
     monkeypatch.setattr(vision_mode, "look", lambda img, q: f"saw for: {q}")
 
-    def fake_events(conv, messages):
+    def fake_events(conv, messages, *, style="", turn=None, managed_memory=False):
+        assert managed_memory
+        assert turn is None  # camera turns never receive or update long-term chat memory
         seen["last"] = messages[-1]["content"]
         yield "It is an apple."
 

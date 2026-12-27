@@ -91,6 +91,7 @@ export type BrainErrorDetail = {
 };
 
 export type OrbEvent =
+  | { type: 'memory'; status: string; notice?: string }
   | { type: 'effort'; level: Effort; round?: number }
   | { type: 'tool'; name: string; phase: 'start' | 'end' }
   | { type: 'error'; detail?: BrainErrorDetail };

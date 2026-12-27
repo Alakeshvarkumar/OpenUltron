@@ -255,16 +255,21 @@ class Agent(unittest.TestCase):
             run.assert_called_once_with("voice", "set_brightness", args, text, confirmed=True)
 
     def test_multilingual_approval_for_notes(self):
-        for spoken, question, answer in (
-            (True, "நான் விரும்பும் நிறம் பச்சை என்று நினைவில் வை", "uruthi sei"),
-            (False, "En favourite colour green nu nyabagam vechuko", "உறுதி செய்"),
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from ultron.server import ultron_safety
+
+        for spoken, question, answer, detail, notice in (
+            (True, "நான் விரும்பும் நிறம் பச்சை என்று நினைவில் வை", "uruthi sei", "பச்சை", "சேமித்தேன்"),
+            (False, "En favourite colour green nu nyabagam vechuko", "உறுதி செய்", "green", "save panniten"),
         ):
-            self.answers = [plan(("remember", {"fact": "Favourite colour green"}))]
-            with patch.object(assistant_tools, "db") as db:
-                self.assertIn("Favourite colour green", self.ask(question, spoken))
-                db.assert_not_called()
-                self.assertIn("Remembered", self.ask(answer, spoken))
-                db.assert_called_once()
+            with TemporaryDirectory() as tmp, patch.object(ultron_safety, "DB_PATH", Path(tmp) / "test.db"):
+                self.assertIn(detail, self.ask(question, spoken))
+                self.assertEqual(self.client.get("/v1/ultron/memory").json()["total"], 0)
+                self.assertIn(notice, self.ask(answer, spoken))
+                self.assertEqual(self.client.get("/v1/ultron/memory").json()["total"], 1)
+        self.voice.assert_not_called()
+        self.typed.assert_not_called()
 
     def test_no_network_for_local_only(self):
         with patch.object(b, "_offline_answer", return_value={"content": "Local."}):

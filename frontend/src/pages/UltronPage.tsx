@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CustomInstructions } from '../components/CustomInstructions';
+import { ChatMemory } from '../components/ChatMemory';
 import type React from 'react';
 import { useNavigate } from 'react-router';
 import { ChevronDown, Crosshair, Eye, History, LayoutGrid, Mic, MicOff, Send, Settings2, Square, X } from 'lucide-react';
@@ -283,6 +284,12 @@ export function UltronPage() {
   const [settingsPage, setSettingsPage] = useState<SettingsPage>('menu'); // phone
   const [speechOptions, setSpeechOptions] = useState<{ sarvam: boolean; whisper: string } | null>(null);
   const [speechNotice, setSpeechNotice] = useState('');
+  const [memoryNotice, setMemoryNotice] = useState('');
+  useEffect(() => {
+    if (!memoryNotice) return;
+    const timer = window.setTimeout(() => setMemoryNotice(''), 5000);
+    return () => window.clearTimeout(timer);
+  }, [memoryNotice]);
   useEffect(() => {
     if (onPhone() || !showSettings) return;
     fetch('/v1/ultron/speech-options', { headers: authHeaders() })
@@ -1045,6 +1052,7 @@ export function UltronPage() {
       // A new question retires the last error: whatever it was about is over, and a
       // panel that outlives its failure reads as a current one (the X still works).
       setErrorReport(null);
+      setMemoryNotice('');
       go('thinking');
       pollRef.current?.();
       say({ role: 'user', text });
@@ -1258,6 +1266,11 @@ export function UltronPage() {
             if (runId !== runIdRef.current) return;
             const o = orbRef.current;
             if (ev.type === 'effort') o.effort = ev.level;
+            else if (ev.type === 'memory') {
+              if (ev.notice) setMemoryNotice(ev.notice);
+              if (['saved', 'updated', 'forgotten'].includes(ev.status))
+                window.dispatchEvent(new Event('ultron-memory-changed'));
+            }
             else if (ev.type === 'tool') {
               o.tools = Math.max(0, o.tools + (ev.phase === 'start' ? 1 : -1));
               // Ultron is about to drive the PC: shrink the camera to a floating window.
@@ -2079,6 +2092,7 @@ export function UltronPage() {
             <span className="jv-dot" />
             {statusText}
           </div>
+          {memoryNotice && <div className="jv-memory-notice" role="status">{memoryNotice}</div>}
           <div className="jv-mode-pills">
             {!onPhone() && (
               <Tip text="Hands-free mode: start listening automatically without pressing Space.">
@@ -2471,6 +2485,10 @@ export function UltronPage() {
             <details>
               <summary style={{ cursor: 'pointer', marginBottom: 12 }}>Custom instructions</summary>
               <CustomInstructions base={hub()} />
+            </details>
+            <details>
+              <summary style={{ cursor: 'pointer', marginBottom: 12 }}>Long-term memory</summary>
+              <ChatMemory base={hub()} />
             </details>
 
             {adhd !== null && (
@@ -3088,6 +3106,7 @@ const CSS = `
 .jv-thinking .r2,.jv-thinking .r4{animation-duration:6s}
 .jv-idle .jv-rings{opacity:.12}
 .jv-rings{transition:opacity .4s;opacity:.22}
+.jv-memory-notice{color:var(--acc);font-size:14px;line-height:1.45;text-align:center;padding:5px 12px;border:1px solid currentColor;border-radius:12px}
 .jv-status{display:flex;align-items:center;gap:10px;font:600 13px/1 "Cascadia Mono",Consolas,monospace;letter-spacing:.35em;text-transform:uppercase;color:var(--acc)}
 .jv-live{min-height:1.6em;max-width:min(560px,80vw);margin:0;text-align:center;font-size:17px;color:var(--text);opacity:.9}
 .jv-dot{width:8px;height:8px;border-radius:50%;background:var(--acc);box-shadow:0 0 10px var(--acc)}
